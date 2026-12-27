@@ -103,8 +103,25 @@ jobs:
                   </activity>
                   <service android:name=".LeoService" android:exported="false"
                       android:foregroundServiceType="microphone" />
+                  <service android:name=".LeoAccess" android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/leo_access" />
+                  </service>
               </application>
           </manifest>
+          END
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/leo_access.xml <<'END'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100"
+              android:packageNames="com.whatsapp" />
           END
           mkdir -p app/src/main/res/values
           cat > app/src/main/res/values/colors.xml <<'END'
@@ -438,7 +455,8 @@ jobs:
                   "Microphone" to has(Manifest.permission.RECORD_AUDIO),
                   "Contacts" to has(Manifest.permission.READ_CONTACTS),
                   "Phone" to has(Manifest.permission.CALL_PHONE),
-                  "Open Apps" to Settings.canDrawOverlays(this)
+                  "Open Apps" to Settings.canDrawOverlays(this),
+                  "Auto Send" to LeoAccess.running
               )
 
               private fun missing() = needed().any { !it.second }
@@ -474,6 +492,8 @@ jobs:
               private fun openOverlaySettings() {
                   if (!Settings.canDrawOverlays(this)) {
                       startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                  } else if (!LeoAccess.running) {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                   }
               }
 
@@ -745,6 +765,9 @@ jobs:
                       override fun onError(error: Int) {
                           closeCommand()
                           reply = "I did not catch that (code $error)"
+                          pending = emptyList()
+                          pendingAction = null
+                          ask = null
                           resumeWake()
                       }
                       override fun onReadyForSpeech(params: Bundle?) {}
@@ -782,19 +805,80 @@ jobs:
 
               private fun finishSpeaking() {
                   speaking = false
-                  resumeWake()
+                  if (pendingAction != null || ask != null) {
+                      handler.postDelayed({ listenForCommand() }, 300)
+                  } else resumeWake()
+              }
+
+              private var ask: ((List<String>) -> Unit)? = null
+
+              private fun message(who: String, text: String) {
+                  if (!allowed(Manifest.permission.READ_CONTACTS)) return say("Please allow contacts in Leo.")
+                  if (!canLaunch()) return
+                  withContact(who, "vnd.android.cursor.item/vnd.com.whatsapp.profile") { _, id, name ->
+                      val number = id.substringBefore("@")
+                      if (text.isNotBlank()) confirm(number, name, text)
+                      else {
+                          ask = { said -> confirm(number, name, said.firstOrNull().orEmpty()) }
+                          say("What should I say to $name?")
+                      }
+                  }
+              }
+
+              private fun confirm(number: String, name: String, text: String) {
+                  if (text.isBlank()) return say("Cancelled.")
+                  ask = { said ->
+                      val words = said.firstOrNull().orEmpty().lowercase().split(" ")
+                      if (words.any { it in listOf("yes", "haan", "han", "ha", "send", "ok", "okay") } &&
+                          words.none { it in listOf("no", "not", "nahi", "don't", "cancel", "mat") }
+                      ) send(number, name, text) else say("Cancelled.")
+                  }
+                  say("Send $text to $name? Say yes or no.")
+              }
+
+              private fun send(number: String, name: String, text: String) {
+                  if (!canLaunch()) return
+                  val url = Uri.parse("https://wa.me/$number?text=" + Uri.encode(text))
+                  if (LeoAccess.running) LeoAccess.sendNext(text)
+                  try {
+                      startActivity(
+                          Intent(Intent.ACTION_VIEW, url).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      )
+                      reply = if (LeoAccess.running) "Sending to $name" else "Tap send for $name"
+                  } catch (e: Exception) {
+                      say("WhatsApp is not available.")
+                  }
               }
 
               private fun handle(options: List<String>) {
+                  ask?.let { next ->
+                      ask = null
+                      next(options)
+                      return
+                  }
+                  if (pendingAction != null) return answer(options)
                   val verbs = listOf("open", "launch", "play", "pause", "stop", "call", "search", "google", "close", "go",
-                      "video", "whatsapp", "make")
+                      "video", "whatsapp", "make", "save", "set", "forget", "message", "msg", "send")
                   val all = options.map {
                       it.lowercase().replace("what's app", "whatsapp").replace("whats app", "whatsapp")
                           .removePrefix("hey leo").removePrefix("leo").trim()
+                          .replace(Regex("^(.+?) ko (?:call|phone) (?:karo|kro|lagao|kar do|laga do)$"), "call $1")
+                          .replace(Regex("^(.+?) ko (?:message|msg) (?:karo|kro|bhejo|bhej do|kar do)$"), "message $1")
                   }
                   val text = all.firstOrNull { it.substringBefore(" ") in verbs } ?: all.firstOrNull() ?: return
                   heard = text
                   remember(text)
+                  Regex("^(?:save|set) (.+?) as (.+)$").find(text)?.let {
+                      val (nick, contact) = it.destructured
+                      favourites().edit().putString(favouriteKey(nick), contact).apply()
+                      return say("Saved. $nick means $contact.")
+                  }
+                  if (text.startsWith("forget ")) {
+                      favourites().edit().remove(favouriteKey(text.removePrefix("forget "))).apply()
+                      return say("Forgotten.")
+                  }
+                  Regex("^(?:send )?(?:a )?(?:whatsapp )?(?:message|msg) (?:to )?(.+?)(?: (?:that|saying) (.+))?$")
+                      .find(text)?.let { return message(it.groupValues[1], it.groupValues[2]) }
                   val words = text.split(" ")
                   if ("call" in words && ("whatsapp" in words || "video" in words)) return whatsAppCall(text)
                   if (inApp(text)) return
@@ -820,16 +904,72 @@ jobs:
                   prefs.edit().putString("history", (listOf(command) + old).take(30).joinToString("\n")).apply()
               }
 
-              private fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim()
-
               private fun allowed(permission: String) =
                   checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-              // Finds exactly one contact, so it never rings the wrong person
+
+              // Contact matching: Hindi script, emojis, family words and near spellings
+              private class Person(val id: Long, val name: String, val data: String)
+              private var pending: List<Person> = emptyList()
+              private var pendingKey = ""
+              private fun favourites() = getSharedPreferences("favourites", MODE_PRIVATE)
+              private fun favouriteKey(who: String) = keys(who).joinToString(" ")
+              private var pendingAction: ((Long, String, String) -> Unit)? = null
+
+              private val toLatin by lazy { android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII") }
+
+              private val family = listOf(
+                  "papa pappa pita dad daddy father bapu",
+                  "mummy mumma mammi mom mother maa ma mata amma",
+                  "bhai bhaiya bhaiyya brother bro",
+                  "didi sister sis behen bahan"
+              ).flatMap { line -> line.split(" ").map { it to line.substringBefore(" ") } }.toMap()
+
+              private fun keys(text: String): List<String> =
+                  toLatin.transliterate(text).lowercase().replace(Regex("[^a-z0-9]+"), " ").split(" ")
+                      .filter { it.isNotEmpty() && it != "ji" }
+                      .map { raw ->
+                          var w = if (raw.length > 4 && raw.endsWith("ji")) raw.dropLast(2) else raw
+                          w = family[w] ?: w
+                          w = w.replace("ee", "i").replace("oo", "u").replace("w", "v").replace("ph", "f")
+                              .replace("sh", "s").replace(Regex("(.)\\1+"), "$1")
+                          if (w.length > 3 && w.endsWith("a")) w.dropLast(1) else w
+                      }
+
+              private fun distance(a: String, b: String): Int {
+                  var row = IntArray(b.length + 1) { it }
+                  for (i in 1..a.length) {
+                      val next = IntArray(b.length + 1)
+                      next[0] = i
+                      for (j in 1..b.length) next[j] = minOf(
+                          row[j] + 1, next[j - 1] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+                      )
+                      row = next
+                  }
+                  return row[b.length]
+              }
+
+              private fun close(a: String, b: String): Boolean {
+                  fun bones(w: String) = w.take(1) + w.drop(1).filter { it !in "aeiouyh" }
+                  return (a.length >= 4 && distance(a, b) <= 1) || (a.length >= 3 && bones(a) == bones(b))
+              }
+
+              // 3 = same name, 2 = all words present, 1 = sounds similar, 0 = no
+              private fun score(wanted: List<String>, name: List<String>) = when {
+                  wanted == name -> 3
+                  wanted.all { it in name } -> 2
+                  wanted.all { w -> name.any { close(w, it) } } -> 1
+                  else -> 0
+              }
+
+              // Remove emojis so Leo does not read "red heart" aloud
+              private fun clean(name: String) =
+                  name.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"), "").trim().ifEmpty { name }
+
               private fun withContact(who: String, mime: String, action: (Long, String, String) -> Unit) {
-                  val wanted = plain(who)
+                  val wanted = keys(who)
                   if (wanted.isEmpty()) return say("Who should I call?")
-                  val found = mutableListOf<Triple<Long, String, String>>()
+                  val found = mutableListOf<Pair<Int, Person>>()
                   contentResolver.query(
                       ContactsContract.Data.CONTENT_URI, arrayOf("_id", "display_name", "data1"),
                       "mimetype = ?", arrayOf(mime), "is_super_primary DESC"
@@ -837,17 +977,40 @@ jobs:
                       while (c.moveToNext()) {
                           val name = c.getString(1) ?: continue
                           val data = c.getString(2) ?: continue
-                          if (" ${plain(name)}".contains(" $wanted")) found.add(Triple(c.getLong(0), name, data))
+                          val saved = favourites().getString(wanted.joinToString(" "), null)
+                          val points = if (saved != null && keys(saved) == keys(name)) 4 else score(wanted, keys(name))
+                          if (points > 0) found.add(points to Person(c.getLong(0), name, data))
                       }
                   }
-                  val exact = found.filter { plain(it.second) == wanted }
-                  val matches = exact.ifEmpty { found }
-                  val names = matches.map { it.second }.distinctBy { plain(it) }
-                  when {
-                      names.isEmpty() -> say("I could not find $who.")
-                      names.size > 1 -> say("I found ${names.take(3).joinToString(", ")}. Say the full name.")
-                      else -> action(matches.first().first, matches.first().third, names.first())
+                  val best = found.maxOfOrNull { it.first } ?: return say("I could not find $who.")
+                  val people = found.filter { it.first == best }.map { it.second }
+                      .distinctBy { keys(it.name) }.take(3)
+                  if (best >= 2 && people.size == 1) {
+                      return action(people[0].id, people[0].data, clean(people[0].name))
                   }
+                  pending = people
+                  pendingKey = wanted.joinToString(" ")
+                  pendingAction = action
+                  if (people.size == 1) say("Did you mean ${clean(people[0].name)}? Say yes or no.")
+                  else say("Which one? " + people.mapIndexed { i, p -> "${i + 1}, ${clean(p.name)}" }
+                      .joinToString(". ") + ". Say the number.")
+              }
+
+              private fun answer(options: List<String>) {
+                  val people = pending
+                  val action = pendingAction ?: return
+                  pending = emptyList()
+                  pendingAction = null
+                  val said = options.flatMap { it.lowercase().split(" ") }
+                  if (said.any { it in listOf("no", "nahi", "cancel", "stop") }) return say("Cancelled.")
+                  val numbers = listOf("1 one first pehla ek", "2 two second dusra do", "3 three third teesra teen")
+                  val first = options.firstOrNull().orEmpty().lowercase().split(" ")
+                  var index = numbers.indexOfFirst { line -> first.any { it in line.split(" ") } }
+                  if (index < 0 && people.size == 1 && said.any { it in listOf("yes", "haan", "han", "ha", "ok", "okay") })
+                      index = 0
+                  val pick = people.getOrNull(index) ?: return say("Cancelled. Please try again.")
+                  favourites().edit().putString(pendingKey, pick.name).apply()
+                  if (canLaunch()) action(pick.id, pick.data, clean(pick.name))
               }
 
               private fun call(said: String) {
@@ -876,7 +1039,7 @@ jobs:
 
               private fun whatsAppCall(text: String) {
                   val video = "video" in text.split(" ")
-                  val filler = Regex("\\b(go|open|launch|and|then|make|a|an|on|in|to|my|please|whatsapp|video|voice|call|ko|karo)\\b")
+                  val filler = Regex("\\b(go|open|launch|and|then|make|a|an|on|in|to|my|please|whatsapp|video|voice|call|phone|ko|karo|lagao)\\b")
                   val who = text.replace(filler, " ").replace(Regex("\\s+"), " ").trim()
                   if (who.isBlank()) return say("Who should I call?")
                   if (!allowed(Manifest.permission.READ_CONTACTS)) return say("Please allow contacts in Leo.")
@@ -1009,6 +1172,52 @@ jobs:
                   tts?.shutdown()
                   state = LeoState.STOPPED
                   super.onDestroy()
+              }
+          }
+          END
+      - name: LeoAccess.kt
+        run: |
+          mkdir -p app/src/main/java/com/anurag/leo
+          cat > app/src/main/java/com/anurag/leo/LeoAccess.kt <<'END'
+          package com.anurag.leo
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Intent
+          import android.os.SystemClock
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          // Taps Send in WhatsApp, only for a message you just confirmed
+          class LeoAccess : AccessibilityService() {
+              companion object {
+                  @Volatile var running = false
+                  @Volatile private var message = ""
+                  @Volatile private var until = 0L
+
+                  fun sendNext(text: String) {
+                      message = text.trim()
+                      until = SystemClock.elapsedRealtime() + 10000
+                  }
+              }
+
+              override fun onServiceConnected() { running = true }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  if (SystemClock.elapsedRealtime() > until) return
+                  val root = rootInActiveWindow ?: return
+                  if (root.packageName?.toString() != "com.whatsapp") return
+                  val typed = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/entry")
+                      .firstOrNull()?.text?.toString()?.trim()
+                  if (typed != message) return
+                  val send = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send").firstOrNull() ?: return
+                  if (send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) until = 0
+              }
+
+              override fun onInterrupt() {}
+
+              override fun onUnbind(intent: Intent?): Boolean {
+                  running = false
+                  return super.onUnbind(intent)
               }
           }
           END
