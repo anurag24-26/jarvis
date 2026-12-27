@@ -1,4 +1,4 @@
-name: Build Jarvis
+name: Build Leo
 on:
   push:
   workflow_dispatch:
@@ -19,36 +19,39 @@ jobs:
         with:
           path: jarvis.keystore
           key: jarvis-signing-key
-      - name: Create the project
+      - name: Project files
         run: |
-          mkdir -p app/src/main/java/com/anurag/jarvis/
+          mkdir -p .
           cat > settings.gradle.kts <<'END'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include(":app")
           END
+          mkdir -p .
           cat > gradle.properties <<'END'
           org.gradle.jvmargs=-Xmx2g
           END
+          mkdir -p .
           cat > build.gradle.kts <<'END'
           plugins {
               id("com.android.application") version "8.7.3" apply false
               id("org.jetbrains.kotlin.android") version "2.0.21" apply false
           }
           END
+          mkdir -p app
           cat > app/build.gradle.kts <<'END'
           plugins {
               id("com.android.application")
               id("org.jetbrains.kotlin.android")
           }
           android {
-              namespace = "com.anurag.jarvis"
+              namespace = "com.anurag.leo"
               compileSdk = 35
               defaultConfig {
-                  applicationId = "com.anurag.jarvis"
+                  applicationId = "com.anurag.leo"
                   minSdk = 31
                   targetSdk = 34
-                  versionCode = ${{ github.run_number }}
+                  versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
                   versionName = "1.0"
                   ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
               }
@@ -71,13 +74,17 @@ jobs:
               implementation("com.alphacephei:vosk-android:0.3.47@aar")
           }
           END
+          mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-feature android:name="android.hardware.telephony" android:required="false" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -86,86 +93,473 @@ jobs:
                   <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
                   <intent><action android:name="android.speech.RecognitionService" /></intent>
               </queries>
-              <application android:label="Jarvis" android:theme="@android:style/Theme.Material.NoActionBar">
+              <application android:label="Leo" android:icon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-                  <service android:name=".JarvisService" android:exported="false"
+                  <service android:name=".LeoService" android:exported="false"
                       android:foregroundServiceType="microphone" />
               </application>
           </manifest>
           END
-          cat > app/src/main/java/com/anurag/jarvis/MainActivity.kt <<'END'
-          package com.anurag.jarvis
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/colors.xml <<'END'
+          <resources><color name="icon_bg">#000000</color></resources>
+          END
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/icon_front.xml <<'END'
+          <inset xmlns:android="http://schemas.android.com/apk/res/android"
+              android:drawable="@drawable/leo_art" android:inset="14%" />
+          END
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'END'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/icon_bg" />
+              <foreground android:drawable="@drawable/icon_front" />
+          </adaptive-icon>
+          END
+      - name: Ui.kt
+        run: |
+          mkdir -p app/src/main/java/com/anurag/leo
+          cat > app/src/main/java/com/anurag/leo/Ui.kt <<'END'
+          package com.anurag.leo
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.LinearGradient
+          import android.graphics.Paint
+          import android.graphics.RadialGradient
+          import android.graphics.Shader
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import kotlin.math.abs
+          import kotlin.math.sin
+
+          // Two looks: dark glassmorphism and light minimal
+          class Skin(val dark: Boolean) {
+              private fun c(d: Long, l: Long) = (if (dark) d else l).toInt()
+              val bgTop = c(0xFF1C0F33, 0xFFF4F4F6)
+              val bgBottom = c(0xFF0B0713, 0xFFF4F4F6)
+              val text = c(0xFFFFFFFF, 0xFF16171D)
+              val muted = c(0xFFB6ACC9, 0xFF6C6E78)
+              val card = c(0x1AFFFFFF, 0xFFFFFFFF)
+              val line = c(0x33FFFFFF, 0xFFE4E4EA)
+              val red = c(0xFFEF3E5C, 0xFFC4202C)
+              val violet = c(0xFF9B5CF6, 0xFFC4202C)
+              val sheet = c(0xFF140C24, 0xFFF4F4F6)
+          }
+
+          fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+          fun Context.shape(fill: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
+              setColor(fill)
+              cornerRadius = dp(radius).toFloat()
+              if (stroke != 0) setStroke(dp(1), stroke)
+          }
+
+          fun Context.label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+              text = value
+              textSize = size
+              setTextColor(color)
+              if (bold) typeface = Typeface.DEFAULT_BOLD
+          }
+
+          fun Context.pill(value: String, fill: Int, color: Int, stroke: Int = 0, action: () -> Unit) =
+              label(value, 17f, color, true).apply {
+                  gravity = Gravity.CENTER
+                  background = shape(fill, 30, stroke)
+                  isClickable = true
+                  setOnClickListener { action() }
+              }
+
+          fun LinearLayout.add(
+              view: View,
+              width: Int = LinearLayout.LayoutParams.MATCH_PARENT,
+              height: Int = LinearLayout.LayoutParams.WRAP_CONTENT,
+              top: Int = 0
+          ) {
+              addView(view, LinearLayout.LayoutParams(width, height).apply {
+                  topMargin = context.dp(top)
+                  gravity = Gravity.CENTER_HORIZONTAL
+              })
+          }
+
+          // The round waveform. It moves only while Leo is listening or speaking.
+          class OrbView(context: Context, private val skin: Skin) : View(context) {
+              var active = false
+                  set(value) {
+                      field = value
+                      invalidate()
+                  }
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val bars = floatArrayOf(0.25f, 0.5f, 0.8f, 0.45f, 1f, 0.6f, 0.85f, 0.4f, 0.22f)
+
+              override fun onDraw(canvas: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val r = minOf(width, height) / 2f - context.dp(10)
+                  paint.style = Paint.Style.FILL
+                  if (skin.dark) {
+                      paint.shader = RadialGradient(cx, cy, r, 0x559B5CF6, 0x00000000, Shader.TileMode.CLAMP)
+                      canvas.drawCircle(cx, cy, r, paint)
+                      paint.shader = LinearGradient(cx - r, cy, cx + r, cy, skin.violet, skin.red, Shader.TileMode.CLAMP)
+                      paint.style = Paint.Style.STROKE
+                      paint.strokeWidth = context.dp(4).toFloat()
+                      canvas.drawCircle(cx, cy, r, paint)
+                  } else {
+                      paint.shader = null
+                      paint.color = skin.red
+                      canvas.drawCircle(cx, cy, r, paint)
+                      paint.shader = null
+                      paint.color = -1
+                  }
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeCap = Paint.Cap.ROUND
+                  paint.strokeWidth = r / 14
+                  val gap = r / 7
+                  val time = System.currentTimeMillis() / 160.0
+                  bars.forEachIndexed { i, h ->
+                      val move = if (active) 0.45f + 0.55f * abs(sin(time + i * 0.9)).toFloat() else 1f
+                      val half = r * 0.45f * h * move
+                      val x = cx + (i - 4) * gap
+                      canvas.drawLine(x, cy - half, x, cy + half, paint)
+                  }
+                  paint.shader = null
+                  if (active) postInvalidateDelayed(40)
+              }
+          }
+          END
+      - name: MainActivity.kt
+        run: |
+          mkdir -p app/src/main/java/com/anurag/leo
+          cat > app/src/main/java/com/anurag/leo/MainActivity.kt <<'END'
+          package com.anurag.leo
 
           import android.Manifest
           import android.app.Activity
+          import android.app.AlertDialog
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
           import android.provider.Settings
-          import android.widget.Button
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowInsetsController
+          import android.widget.FrameLayout
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
 
           class MainActivity : Activity() {
               private val handler = Handler(Looper.getMainLooper())
-              private lateinit var status: TextView
+              private lateinit var skin: Skin
+              private lateinit var orb: OrbView
+              private lateinit var bigOrb: OrbView
+              private lateinit var stateText: TextView
+              private lateinit var startText: TextView
+              private lateinit var exchange: TextView
+              private lateinit var liveTitle: TextView
+              private lateinit var liveText: TextView
+              private lateinit var recent: LinearLayout
+              private lateinit var listening: View
+              private lateinit var permissions: View
+              private lateinit var permissionRows: LinearLayout
+              private var hideListening = false
+              private var shownHistory: String? = null
+
               private val refresh = object : Runnable {
                   override fun run() {
-                      status.text = JarvisService.status
-                      handler.postDelayed(this, 500)
+                      update()
+                      handler.postDelayed(this, 300)
                   }
               }
 
+              private fun prefs() = getSharedPreferences("leo", MODE_PRIVATE)
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  status = TextView(this).apply { textSize = 18f }
+                  skin = Skin(prefs().getBoolean("dark", true))
+                  window.statusBarColor = skin.bgTop
+                  window.navigationBarColor = skin.bgBottom
+                  val frame = FrameLayout(this)
+                  frame.addView(mainScreen())
+                  listening = listeningScreen()
+                  permissions = permissionScreen()
+                  frame.addView(listening)
+                  frame.addView(permissions)
+                  frame.fitsSystemWindows = true
+                  frame.setBackgroundColor(skin.bgTop)
+                  setContentView(frame)
+                  if (!skin.dark) {
+                      val bits = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                          WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                      window.insetsController?.setSystemBarsAppearance(bits, bits)
+                  }
+                  if (missing()) permissions.visibility = View.VISIBLE
+              }
 
-                  fun button(label: String, action: () -> Unit) = Button(this).apply {
-                      text = label
-                      setOnClickListener { action() }
+              private fun background() = GradientDrawable(
+                  GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(skin.bgTop, skin.bgBottom)
+              )
+
+              private fun column() = LinearLayout(this).apply {
+                  orientation = LinearLayout.VERTICAL
+                  setPadding(dp(28), dp(12), dp(28), dp(24))
+              }
+
+              private fun icon(value: String, action: () -> Unit) = label(value, 24f, skin.text).apply {
+                  setPadding(dp(8), dp(4), dp(8), dp(4))
+                  setOnClickListener { action() }
+              }
+
+              private fun mainScreen(): View {
+                  val box = column()
+                  val bar = LinearLayout(this)
+                  bar.addView(icon(if (skin.dark) "\u2600" else "\u263E") {
+                      prefs().edit().putBoolean("dark", !skin.dark).apply()
+                      recreate()
+                  })
+                  bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                  bar.addView(icon("\u2699") {
+                      showPermissions()
+                  })
+                  box.add(bar)
+
+                  orb = OrbView(this, skin)
+                  box.add(orb, dp(170), dp(170))
+                  box.add(label("Leo", 36f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 8)
+                  box.add(label(if (skin.dark) "Your AI Voice Assistant" else "Voice Assistant", 15f, skin.muted)
+                      .apply { gravity = Gravity.CENTER })
+
+                  stateText = label("", 14f, skin.text).apply {
+                      gravity = Gravity.CENTER
+                      background = shape(skin.card, 20, skin.line)
+                      setPadding(dp(16), dp(8), dp(16), dp(8))
+                  }
+                  box.add(stateText, LinearLayout.LayoutParams.WRAP_CONTENT, top = 14)
+
+                  startText = if (skin.dark) pill("", skin.card, skin.text, skin.line) { toggle() }
+                  else pill("", skin.red, -1) { toggle() }
+                  box.add(startText, height = dp(58), top = 18)
+
+                  if (skin.dark) {
+                      box.add(pill("\uD83C\uDFA4  Talk Now", skin.red, -1) { talk() }, height = dp(58), top = 12)
+                  } else {
+                      val mic = pill("\uD83C\uDFA4", skin.card, skin.text, skin.line) { talk() }
+                      box.add(mic, dp(76), dp(76), top = 16)
+                      box.add(label("Talk Now", 15f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 6)
                   }
 
-                  val box = LinearLayout(this).apply {
+                  exchange = label("", 14f, skin.text).apply {
+                      background = shape(skin.card, 18, skin.line)
+                      setPadding(dp(16), dp(12), dp(16), dp(12))
+                  }
+                  box.add(exchange, top = 18)
+
+                  val card = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(48, 120, 48, 48)
-                      addView(button("Allow opening apps") {
-                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                      })
-                      addView(button("Start Jarvis") {
-                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                              requestPermissions(
-                                  arrayOf(Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"), 1
-                              )
-                          } else {
-                              startForegroundService(Intent(this@MainActivity, JarvisService::class.java))
-                          }
-                      })
-                      addView(button("Talk now") {
-                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                              startForegroundService(
-                                  Intent(this@MainActivity, JarvisService::class.java).setAction("talk")
-                              )
-                          }
-                      })
-                      addView(button("Stop Jarvis") {
-                          stopService(Intent(this@MainActivity, JarvisService::class.java))
-                      })
-                      addView(status)
+                      background = shape(skin.card, 20, skin.line)
+                      setPadding(dp(16), dp(14), dp(16), dp(14))
                   }
-                  setContentView(ScrollView(this).apply { addView(box) })
+                  val head = LinearLayout(this)
+                  head.addView(label("Recent Commands", 16f, skin.text, true), LinearLayout.LayoutParams(0, -2, 1f))
+                  head.addView(label("See all \u2192", 14f, skin.muted).apply { setOnClickListener { seeAll() } })
+                  card.add(head)
+                  recent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  card.add(recent)
+                  box.add(card, top = 14)
+
+                  return ScrollView(this).apply {
+                      isFillViewport = true
+                      background = background()
+                      addView(box)
+                  }
+              }
+
+              private fun listeningScreen(): View {
+                  val box = column()
+                  box.background = background()
+                  box.isClickable = true
+                  box.visibility = View.GONE
+                  box.add(icon("\u2715") {
+                      hideListening = true
+                      box.visibility = View.GONE
+                  }, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  (box.getChildAt(0).layoutParams as LinearLayout.LayoutParams).gravity = Gravity.START
+                  bigOrb = OrbView(this, skin)
+                  box.add(bigOrb, dp(240), dp(240), top = 60)
+                  liveTitle = label("Listening...", 26f, skin.text, true).apply { gravity = Gravity.CENTER }
+                  box.add(liveTitle, top = 24)
+                  liveText = label("", 17f, skin.text).apply {
+                      background = shape(skin.card, 18, skin.line)
+                      setPadding(dp(18), dp(16), dp(18), dp(16))
+                  }
+                  box.add(liveText, top = 32)
+                  return box
+              }
+
+              private fun permissionScreen(): View {
+                  val box = column()
+                  box.background = background()
+                  box.isClickable = true
+                  box.add(label("\uD83D\uDEE1", 52f, skin.red).apply { gravity = Gravity.CENTER }, top = 40)
+                  box.add(label("Permissions Required", 24f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 8)
+                  box.add(label("Leo needs access to:", 15f, skin.muted).apply { gravity = Gravity.CENTER }, top = 4)
+                  permissionRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  box.add(permissionRows, top = 20)
+                  box.add(pill("Grant Permissions", skin.red, -1) { grant() }, height = dp(56), top = 24)
+                  box.add(label("Close", 15f, skin.muted).apply {
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(14), 0, dp(14))
+                      setOnClickListener { permissions.visibility = View.GONE }
+                  }, top = 4)
+                  return ScrollView(this).apply {
+                      isFillViewport = true
+                      visibility = View.GONE
+                      addView(box)
+                  }
+              }
+
+              private fun has(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+              private fun needed() = listOf(
+                  "Microphone" to has(Manifest.permission.RECORD_AUDIO),
+                  "Contacts" to has(Manifest.permission.READ_CONTACTS),
+                  "Phone" to has(Manifest.permission.CALL_PHONE),
+                  "Open Apps" to Settings.canDrawOverlays(this)
+              )
+
+              private fun missing() = needed().any { !it.second }
+
+              private fun showPermissions() {
+                  fillPermissions()
+                  permissions.visibility = View.VISIBLE
+              }
+
+              private fun fillPermissions() {
+                  permissionRows.removeAllViews()
+                  needed().forEach { (name, ok) ->
+                      val row = label("$name    ${if (ok) "\u2713" else "\u203A"}", 17f, if (ok) skin.muted else skin.text)
+                      row.background = shape(skin.card, 16, skin.line)
+                      row.setPadding(dp(18), dp(14), dp(18), dp(14))
+                      row.setOnClickListener { grant() }
+                      permissionRows.add(row, top = 8)
+                  }
+              }
+
+              private fun grant() {
+                  val ask = arrayOf(
+                      Manifest.permission.RECORD_AUDIO,
+                      Manifest.permission.READ_CONTACTS,
+                      Manifest.permission.CALL_PHONE
+                  )
+                  if (ask.any { !has(it) }) {
+                      val all = if (android.os.Build.VERSION.SDK_INT >= 33) ask + "android.permission.POST_NOTIFICATIONS" else ask
+                      requestPermissions(all, 1)
+                  } else openOverlaySettings()
+              }
+
+              private fun openOverlaySettings() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                  }
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, names: Array<out String>, results: IntArray) {
+                  fillPermissions()
+                  if (has(Manifest.permission.RECORD_AUDIO)) openOverlaySettings()
+              }
+
+              private fun toggle() {
+                  val service = Intent(this, LeoService::class.java)
+                  if (LeoService.state != LeoState.STOPPED) stopService(service)
+                  else if (has(Manifest.permission.RECORD_AUDIO)) startForegroundService(service)
+                  else showPermissions()
+              }
+
+              private fun talk() {
+                  hideListening = false
+                  if (has(Manifest.permission.RECORD_AUDIO)) {
+                      startForegroundService(Intent(this, LeoService::class.java).setAction("talk"))
+                  } else showPermissions()
+              }
+
+              private fun history() = prefs().getString("history", "").orEmpty()
+
+              private fun iconFor(command: String) = when (command.substringBefore(" ")) {
+                  "open", "launch" -> "\u25B6"
+                  "play", "pause", "stop" -> "\u266B"
+                  "call" -> "\u260E"
+                  "search", "google" -> "\uD83D\uDD0D"
+                  else -> "\u2022"
+              }
+
+              private fun seeAll() {
+                  val items = history().lines().filter { it.isNotBlank() }
+                  AlertDialog.Builder(
+                      this,
+                      if (skin.dark) android.R.style.Theme_Material_Dialog_Alert
+                      else android.R.style.Theme_Material_Light_Dialog_Alert
+                  )
+                      .setTitle("Recent Commands")
+                      .setItems(items.map { "${iconFor(it)}  $it" }.toTypedArray(), null)
+                      .setPositiveButton("Close", null)
+                      .setNegativeButton("Clear") { _, _ -> prefs().edit().remove("history").apply() }
+                      .show()
+              }
+
+              private fun update() {
+                  val state = LeoService.state
+                  val busy = state == LeoState.LISTENING || state == LeoState.SPEAKING
+                  val name = when (state) {
+                      LeoState.STOPPED -> "Stopped"
+                      LeoState.LOADING -> "Starting..."
+                      LeoState.WAITING -> "Say \"Hey Leo\""
+                      LeoState.LISTENING -> "Listening..."
+                      LeoState.SPEAKING -> "Speaking..."
+                  }
+                  val dot = if (state == LeoState.STOPPED) "\uD83D\uDD34" else "\uD83D\uDFE2"
+                  stateText.text = "$dot  $name"
+                  startText.text = if (state == LeoState.STOPPED) "\u25B6  Start Leo" else "\u25A0  Stop Leo"
+                  if (orb.active != busy) orb.active = busy
+                  if (bigOrb.active != busy) bigOrb.active = busy
+
+                  val words = buildString {
+                      if (LeoService.heard.isNotEmpty()) append("You said: \"${LeoService.heard}\"")
+                      if (LeoService.reply.isNotEmpty()) append("\nLeo replied: \"${LeoService.reply}\"")
+                  }.trim()
+                  exchange.text = words
+                  exchange.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+                  liveText.text = words.ifEmpty { "Try: open YouTube, call Mom, search React hooks" }
+                  liveTitle.text = name
+                  if (!busy) hideListening = false
+                  listening.visibility = if (busy && !hideListening) View.VISIBLE else View.GONE
+
+                  val saved = history()
+                  if (saved != shownHistory) {
+                      shownHistory = saved
+                      recent.removeAllViews()
+                      val items = saved.lines().filter { it.isNotBlank() }.take(3)
+                      if (items.isEmpty()) recent.add(label("Nothing yet", 14f, skin.muted), top = 10)
+                      items.forEach { recent.add(label("${iconFor(it)}   $it", 15f, skin.text), top = 10) }
+                  }
               }
 
               override fun onResume() {
                   super.onResume()
+                  fillPermissions()
                   handler.post(refresh)
               }
 
@@ -175,9 +569,13 @@ jobs:
               }
           }
           END
-          cat > app/src/main/java/com/anurag/jarvis/JarvisService.kt <<'END'
-          package com.anurag.jarvis
+      - name: LeoService.kt
+        run: |
+          mkdir -p app/src/main/java/com/anurag/leo
+          cat > app/src/main/java/com/anurag/leo/LeoService.kt <<'END'
+          package com.anurag.leo
 
+          import android.Manifest
           import android.app.KeyguardManager
           import android.app.Notification
           import android.app.NotificationChannel
@@ -186,13 +584,16 @@ jobs:
           import android.app.SearchManager
           import android.app.Service
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.content.pm.ServiceInfo
           import android.media.AudioManager
           import android.media.ToneGenerator
+          import android.net.Uri
           import android.os.Bundle
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.provider.ContactsContract
           import android.provider.MediaStore
           import android.provider.Settings
           import android.speech.RecognizerIntent
@@ -207,11 +608,15 @@ jobs:
           import org.vosk.android.SpeechService
           import org.vosk.android.StorageService
 
-          // Two stages: Vosk listens offline only for "hey jarvis",
+          // Two stages: Vosk listens offline only for "hey leo",
           // then Android's own speech recognition hears the command.
-          class JarvisService : Service(), RecognitionListener {
+          enum class LeoState { STOPPED, LOADING, WAITING, LISTENING, SPEAKING }
+
+          class LeoService : Service(), RecognitionListener {
               companion object {
-                  @Volatile var status = "Stopped"
+                  @Volatile var state = LeoState.STOPPED
+                  @Volatile var heard = ""
+                  @Volatile var reply = ""
               }
 
               private val handler = Handler(Looper.getMainLooper())
@@ -225,30 +630,34 @@ jobs:
               private var destroyed = false
               private var busy = false
               private var speaking = false
+              private var talkAsked = false
 
               override fun onBind(intent: Intent?): IBinder? = null
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (started) {
-                      if (intent?.action == "talk") wakeUp()
+                      if (intent?.action == "talk") { talkAsked = model == null; wakeUp() }
                       return START_NOT_STICKY
                   }
                   started = true
+                  talkAsked = intent?.action == "talk"
+                  heard = ""
+                  reply = ""
                   getSystemService(NotificationManager::class.java).createNotificationChannel(
-                      NotificationChannel("jarvis", "Jarvis", NotificationManager.IMPORTANCE_LOW)
+                      NotificationChannel("leo", "Leo", NotificationManager.IMPORTANCE_LOW)
                   )
                   val talk = PendingIntent.getService(
-                      this, 0, Intent(this, JarvisService::class.java).setAction("talk"), PendingIntent.FLAG_IMMUTABLE
+                      this, 0, Intent(this, LeoService::class.java).setAction("talk"), PendingIntent.FLAG_IMMUTABLE
                   )
-                  val note = Notification.Builder(this, "jarvis")
-                      .setContentTitle("Jarvis is listening")
-                      .setContentText("Say Hey Jarvis, or tap to talk")
+                  val note = Notification.Builder(this, "leo")
+                      .setContentTitle("Leo is listening")
+                      .setContentText("Say Hey Leo, or tap to talk")
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentIntent(talk)
                       .build()
                   startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
 
-                  status = "Loading wake word..."
+                  state = LeoState.LOADING
                   tts = TextToSpeech(this) { result ->
                       ttsReady = result == TextToSpeech.SUCCESS
                       tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -262,8 +671,9 @@ jobs:
                       if (!destroyed) {
                           model = loaded
                           listenForWake()
+                          if (talkAsked) { talkAsked = false; wakeUp() }
                       }
-                  }, { e -> status = "Model error: ${e.message}" })
+                  }, { e -> reply = "Model error: ${e.message}" })
                   return START_NOT_STICKY
               }
 
@@ -271,13 +681,19 @@ jobs:
                   val m = model ?: return
                   if (destroyed || wakeMic != null) return
                   busy = false
+                  // leave the mic alone during a phone or WhatsApp call
+                  if (getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) {
+                      state = LeoState.WAITING
+                      handler.postDelayed({ listenForWake() }, 3000)
+                      return
+                  }
                   try {
-                      val r = Recognizer(m, 16000.0f, "[\"hey jarvis\", \"[unk]\"]")
+                      val r = Recognizer(m, 16000.0f, "[\"hey leo\", \"[unk]\"]")
                       recognizer = r
                       wakeMic = SpeechService(r, 16000.0f).also { it.startListening(this) }
-                      status = status.substringBefore("\n\n") + "\n\nSay: Hey Jarvis"
+                      state = LeoState.WAITING
                   } catch (e: Exception) {
-                      status = "Microphone error: ${e.message}"
+                      reply = "Microphone error: ${e.message}"
                   }
               }
 
@@ -291,16 +707,19 @@ jobs:
               }
 
               private fun check(json: String?, field: String) {
-                  if (!busy && json != null && JSONObject(json).optString(field).contains("jarvis")) wakeUp()
+                  if (!busy && json != null && JSONObject(json).optString(field).contains("hey leo")) wakeUp()
               }
 
               private fun wakeUp() {
                   if (busy || model == null) return
                   busy = true
+                  state = LeoState.LISTENING
+                  heard = ""
+                  reply = ""
                   handler.post {
                       stopWake()
                       if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                          status = "Speech recognition is not available. Enable the Google app."
+                          reply = "Speech recognition is not available. Enable the Google app."
                           listenForWake()
                           return@post
                       }
@@ -315,7 +734,7 @@ jobs:
 
               private fun listenForCommand() {
                   if (destroyed) return
-                  status = "Listening to you..."
+                  state = LeoState.LISTENING
                   val r = SpeechRecognizer.createSpeechRecognizer(this)
                   command = r
                   r.setRecognitionListener(object : android.speech.RecognitionListener {
@@ -327,7 +746,7 @@ jobs:
                       }
                       override fun onError(error: Int) {
                           closeCommand()
-                          status = "I did not catch that (code $error)"
+                          reply = "I did not catch that (code $error)"
                           resumeWake()
                       }
                       override fun onReadyForSpeech(params: Bundle?) {}
@@ -356,10 +775,11 @@ jobs:
               }
 
               private fun say(text: String) {
-                  status = "Jarvis: $text"
+                  reply = text
                   if (!ttsReady) return
                   speaking = true
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+                  state = LeoState.SPEAKING
+                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "leo")
               }
 
               private fun finishSpeaking() {
@@ -368,24 +788,91 @@ jobs:
               }
 
               private fun handle(options: List<String>) {
-                  val verbs = listOf("open", "launch", "play", "pause", "stop")
-                  val all = options.map { it.lowercase().removePrefix("hey jarvis").removePrefix("jarvis").trim() }
+                  val verbs = listOf("open", "launch", "play", "pause", "stop", "call", "search", "google", "close", "go")
+                  val all = options.map { it.lowercase().removePrefix("hey leo").removePrefix("leo").trim() }
                   val text = all.firstOrNull { it.substringBefore(" ") in verbs } ?: all.firstOrNull() ?: return
-                  status = "Heard: $text"
+                  heard = text
+                  remember(text)
                   val first = text.substringBefore(" ")
                   val rest = text.substringAfter(" ", "")
                   when {
-                      text == "stop listening" -> { status = "Stopped"; destroyed = true; stopSelf() }
+                      text == "stop listening" -> { destroyed = true; stopSelf() }
                       text == "pause" || text == "stop" || text == "stop music" || text == "pause music" -> pauseMusic()
                       first == "open" || first == "launch" -> openApp(rest)
                       first == "play" -> play(if (rest == "music" || rest == "some music") "" else rest)
-                      else -> say("I heard $text. I can open apps and play music.")
+                      first == "call" -> call(rest)
+                      first == "search" || first == "google" ->
+                          search(rest.removePrefix("on google ").removePrefix("google ").removePrefix("for ").removeSuffix(" on google"))
+                      first == "close" || text == "go home" -> goHome()
+                      else -> say("I heard $text. I can open, play, call, search and close.")
                   }
+              }
+
+              private fun remember(command: String) {
+                  val prefs = getSharedPreferences("leo", MODE_PRIVATE)
+                  val old = prefs.getString("history", "").orEmpty().lines().filter { it.isNotBlank() }
+                  prefs.edit().putString("history", (listOf(command) + old).take(30).joinToString("\n")).apply()
+              }
+
+              // Calls only when exactly one contact matches, so it never rings the wrong person
+              private fun call(who: String) {
+                  if (who.isBlank()) return say("Who should I call?")
+                  if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED ||
+                      checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
+                  ) return say("Please allow contacts and phone in Leo.")
+                  if (!canLaunch()) return
+                  val digits = who.filter { it.isDigit() || it == '+' }
+                  if (digits.length >= 3 && who.all { it.isDigit() || it in " +-" }) return dial(digits, who)
+
+                  val found = mutableListOf<Pair<String, String>>()
+                  val phone = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                  val columns = arrayOf(
+                      ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                      ContactsContract.CommonDataKinds.Phone.NUMBER
+                  )
+                  contentResolver.query(phone, columns, null, null, null)?.use { c ->
+                      while (c.moveToNext()) {
+                          val name = c.getString(0) ?: continue
+                          val number = c.getString(1) ?: continue
+                          if (name.contains(who, ignoreCase = true)) found.add(name to number)
+                      }
+                  }
+                  val exact = found.filter { it.first.equals(who, ignoreCase = true) }
+                  val matches = exact.ifEmpty { found }
+                  val names = matches.map { it.first }.distinct()
+                  when {
+                      names.isEmpty() -> say("I could not find $who in your contacts.")
+                      names.size > 1 -> say("I found ${names.take(3).joinToString(", ")}. Say the full name.")
+                      else -> dial(matches.first().second, names.first())
+                  }
+              }
+
+              private fun dial(number: String, name: String) {
+                  reply = "Calling $name"
+                  startActivity(
+                      Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+              }
+
+              private fun search(query: String) {
+                  if (query.isBlank()) return say("What should I search?")
+                  if (!canLaunch()) return
+                  val url = Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))
+                  startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  say("Searching $query")
+              }
+
+              private fun goHome() {
+                  if (!Settings.canDrawOverlays(this)) return say("Please allow opening apps in Leo.")
+                  startActivity(
+                      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+                  reply = "Going home"
               }
 
               private fun canLaunch(): Boolean {
                   if (!Settings.canDrawOverlays(this)) {
-                      say("Please allow opening apps in the Jarvis screen.")
+                      say("Please allow opening apps in Leo.")
                       return false
                   }
                   if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
@@ -420,7 +907,7 @@ jobs:
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   try {
                       startActivity(intent)
-                      status = "Playing $query"
+                      reply = "Playing ${query.ifEmpty { "music" }}"
                   } catch (e: Exception) {
                       say("No music app can handle that.")
                   }
@@ -430,7 +917,7 @@ jobs:
                   val audio = getSystemService(AudioManager::class.java)
                   audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
                   audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
-                  status = "Paused"
+                  reply = "Paused"
               }
 
               override fun onPartialResult(hypothesis: String?) { check(hypothesis, "partial") }
@@ -438,7 +925,7 @@ jobs:
               override fun onFinalResult(hypothesis: String?) {}
               override fun onTimeout() {}
               override fun onError(exception: Exception?) {
-                  status = "Listening error: ${exception?.message}. Stop and start again."
+                  reply = "Listening error: ${exception?.message}. Stop and start again."
               }
 
               override fun onDestroy() {
@@ -447,12 +934,145 @@ jobs:
                   stopWake()
                   closeCommand()
                   tts?.shutdown()
-                  status = "Stopped"
+                  state = LeoState.STOPPED
                   super.onDestroy()
               }
           }
           END
-      - name: Get the offline voice model
+      - name: App icon
+        run: |
+          mkdir -p app/src/main/res/drawable-nodpi
+          base64 -d > app/src/main/res/drawable-nodpi/leo_art.webp <<'END'
+          UklGRkwlAABXRUJQVlA4IEAlAADQogCdASogASABPmEqkUYkIiIhKRHMwIAMCUdnUSKcMv2WMVcoKWPxv3Me4vvX7H5sOyfNE6a/
+          7f3Z/NH/r+sH9Xf+X3Cv1h/XP11f10+Bvmm/pH+Z/6n+x93f/j/tJ72P8X+J/+O+QT+5/8H0yvZ69Ar9g/Te/d74Yv6//wf/L/x/
+          aS/93sAa1R4F/5n/W9xb7P/K/l9/dNE7+ZfiX9j/evTn/m+MPzQ1CPyT+W/4v+0/uR+YXPngF/RP6b/sf8H+UfPX84PuAfrl/zuP
+          toAf0n+wf87/Ee7Z/Wf+//U+jD8+/yv/r/xHwJfzD+xf87/Ae2X7Mv3B9nz9qv/+eNKh8A6QyPi5w9f/uRfxLyjzvreD2zl1deHv
+          2I99fqgZt96kQdlTZeN6MKr+zi7OnX7do0h/djGTFwlp2NYxrRRrU4HZt14i9fVoJrxmPZTc6PQorK27o/LdKOTn1yUwGwrhT8kh
+          Pqz4TSz40fck6aVazyDfCUr0fJ5JNXG9JEmMWh8dIWMSvMTgWcG8bCgqFYxSDSD1pWYj+JhslMJDXxFxBVdUK2+jo8+hbmg4FfUB
+          nQG+LR1ka1XRRFOwnrO+Z1El4HH//T+jPEF2kEvmN8oVxw11Yr/xGLo3yrkJ4VKPCCDvpdvAHS/silKb9heEDsEAyRJvcHNXbuG+
+          unXyTXAkwE8v9mgtBuq8t2aeGXQyhh/PbYxS6AqQ73cAvOPi9RI1PbhsXeRf2dsl2OICMNv1aOtY8CCFm4javd+xf0BY/iPu6Ql5
+          oakCfKtT5AIP1hovHXCQIe+cmk41xVB/VCJXN6UivToHqdSY1xs56X9fNrZKBM7tjsGXpaAu9MDvAjpT6sfuNEnFS3iyqVywI0J7
+          pjxHrbze6YI9G32iStZsFEmFbx6n6wwDXUQpKsCgld+4pZe+OZebdi0noqnoMTLVH/nIblVr0xa1EvQ+i1/cjw3SgunCjmyspnuK
+          3gWPHF4PTvo8xL3h+ld/AzN6qZf7qW3D46XLg0zPFaIsTEWyfuw+VasQsPPMkJzs+oLfzyMJWzZfqzqsLClyZ//5LXXd16kTv1xw
+          6dlpaN/1M12hu+UHCD3+sZc10441pNk563dobXKjXWZDDMYaVcpyzcFNVeF4dhmpfGrkcAfUwvxv7VuHoMUdTYTKirAasbB+uN9r
+          J6rd0sSx8N+2RVDv7bFepZaFRqL5+gFNym4ppmYy3jmJlu1xZ4+16cOtWc9CFEjxuBgOOmDZUCe3vsmqmXY2rbShT8IXGzRDJ27j
+          +xyN8084Obh1DjMy54Fj0pYlGiy/NJfM7Kuc/ZfMw8hr0oguZU6MDzZ95/CRfhotNyEI0q3o7CfYU/aUKSUNEIgZldVmt4yvWL+3
+          4SLwd8tD/yVeM7rRQ1vUCHjoGRmVlj+kqutCTSbhKdKcX8f3Tpgwc0zcF6eeOvOun/7bo6wq1VrOxADLuFHBWcgoGzrO+cpkK1d9
+          i89RYzCPrEdqzDo7rXd7G/SatcUHUBYxqHvaAHIUTRFymS+As+D7rKbwkKL3awwp+w/eKJRs7EOhomU3Th4zID5u7VznxKGnt8Er
+          GFsaqWiy2+A577kuVBMnyTwyO6xNRRN2519kcKYqRbT3EhXl/s3/QJrTRjkGzIH4Hh9gwftBND//7l/eJzykGHen4aCYgKOQxeYu
+          25b3RjVzClewyF3qULgZzz0rcMxM/4ynzAbg7dm+qzMBiH5kBGQL4kyTr5ncLOsfEgKWALG1MAAA/v1Z0hHz5SlQUijX3tV8eFJW
+          lYD+LzXIRDwi24XYyLO0NE0/2OIDlGcwmwrlZo2v17t3kg+73V0uxU7p/G/QBGAhtCoYNdnuksa8J41Vf4OTFq0JmYva4Hj+U9GP
+          foUehzjyEjbv5OuROZXfVtg1uVGXFGeHgXEgxAXynwPaIWfAIxKgo5tmxDksmV+EWKg7+prIJZquGIpEeAjBUSlre7tGADUtfrPT
+          edICaJaJDI3pGFtHKrCZmsYxdBsZN43q/FhpJDMuEFresRD3eOvS4J8ZEeup6MiF8pFFKEV93Lj4cs8O+w27N7Vi1/cHcxDsxr8c
+          KXQOMM8oblm7yUp85JWk4G4zcVZ87L20+cPIt4duu1H7lGNPI45274nzacmGd+6/Y8TyF77gYWSSNIEIEqlA6TEAZgDt3DSMULXU
+          Epwl+7kyuv23/L1hfOAb3gIhcLxBlOZ+zvuyiUdt9FWH5DH15p6tTYDx5YEEoMsfhvnWpbqNLw/P+Hg6XUpCrUmiier9PlWOxDH0
+          3+NMnzPZIl9f97ywVdpesz6EUWPxPyLrrkEsi7IOd/IFjNzRzHAy+Zea0T+2pwItzNWbbqawGdp5UC5nuu1HgHEU2DwBcn5+c0UW
+          GYKRXIf/jMonj69azCw6F7v12doWdNgyPjfXBVFZCUeaPVXkEY9Jt7ZnBRyOAB/l7SDvgYug+c5pYcjnw5Uy7GnOuU/b3p+p4Cq3
+          jNYkwwS/W57IvxU+Hl9SjaocyvqqYNrXm2rrvZiDjLGZx+dQTqK6s0h4aNfECZPZ+koAFXOyUXLPCW9qlRTMVRvohwFxSepB/hfx
+          3hN5xviVIin6Bic+Z/gwLp49WEhBho0JY42f46BPZtevmxvZIkqURfKwnCPJXG5NsDsCvqKVmgKmapBR19DKvfogyE5ATWHQGdsI
+          rBoQyQYqEoL8NRHxIcvZLnEtOH+Q0W8DWNDyxnyv7VXSb7W5zm3q6m6OqJdzS9iBYxsP4lfb8gAyFN4A2WpJpCHNIUsQ2HC14NtE
+          dZw0ggSq8PJV7HOg7I0Zd7BGMumnpB5AbR1lzORj4lCuMgN6Z2DdDdeM9qUCCZkscVe3wj7Nr9u0BanwYyQb9UG4TsOShXm+hvyE
+          at//8mDsP9pteBntmpfgI5E/cHMabT8dNZfk5YU7EptPbl5o5T21SRBCToaJ3F6tz+C1nu7/2GKTCjWToyv0fa0X/yX4vigcWJwP
+          62hMQ01aRAbH6e0DDVBMDrTw3xXSWsGHHbpl6MAtKYkVSlEKwr/LiRj5x6RM1j+9kJGflJU6W991+hoDaQUQ5Jlykomip0W19rt6
+          CO//EfcpEIgkcaBM5Q5iZ3a2hM4x5xif7bLF0inVA90mBLxe417qBpS+0aR7/QeeaenphhmBXaNu4qxRb5sG7TpQ2Q2I/NzDAD8A
+          +js+pEN42Mu+xvoB+TCzHVqjXHRMs2sl8FpO1g+XJfxR/PMa40F+79aI3X7PuV/hT+oQ/ShBwwrm+3Kv9MpeTtC/htp7ioE9Op41
+          w5avv2Njawie8RkjclXZFn6dhcFZR0yat2gSrYxo7VN8pkBq2gh2ly0aVA/IKnI9CcApNZt6kznx1EC45g5AMtt05zuhNt8PEtZl
+          wvUx8D/kWRQ+ruXVLWToMeYmdkmYOJ2IFxpaehIXaeOAFBkgxWy0ttVqoITXZNxsgzJ/0iR8TZ+MhJ2DkNCYlSunyogOk2/sp4dZ
+          EYBZEPnZLePf1iq3c7Cj71iow4JElYy7ZmReLzz2o7K7q7AicScEs8z7MBZJFCvAftPDzQsQr4U3g16CSj/6Mgjy7wmX998b/aSm
+          nQllVA8kSjsUtbIvhvegKcAK8UuYBuOPH6zIEAcaWC9bZve7eP6qXTiuX0v3+/riC1S2Ascs2NkL1Yi9r9Uo790k6qi7rFRITGtZ
+          fKivQ31mubsyRBrTO2/5rZAMqaYgtXtVUB9V9w5Z8VZkGY6fxBAkHHeDtwL0ecvpQWt0lnTypTrw+4b5byNbhTHib8Xy7Q6sswGH
+          ddiNwcMC0jCAlj/j3pd1G3kRZzWxMeQ6gCugRDkjJMkwduPyzGRiIhDb+o4qfAsD9tBL+QraN+6j+vzz3UJKYct6ns5q5lfZTcRW
+          99+ZZ5yag8ChSiFfYjaImbqKkbOyct+vG/1yIbhxrGbxyFfa3SX0wUUmVFgsZunvgVNufAo07xaGAWcGI6wM8HdeQu1T94SAbDUx
+          Z03StQeUhv0ABaRPYanO3tnsJquVt/bwhdllZXdgoxjojQRXFAdNQBCYjxBS8dt6zPR1s0vbYivkmRFxmtWhcF1gPh/PCD/TpAo0
+          4dgEr6PAd/60wGq+Vomu5Rzw2wyGdgMii0KGAniwT3+N9ZU2EHonYrwXnCErju/KYzpiA3owHStTV82F/0wTltO6NPTh/4HefAfB
+          fp8nFtoguAJoUVQtJvS+BjVLVWQsmZ5BVfTT0oaLxauHoVoJzeVcHZF9P3+TVv4BtX51PVmmytutuO3OksoqfmSK7ulgnQr2ybfO
+          xSrFRcw+gkOSBlRb97OVyqyWiGY9EJzHQ2eAnZpEG+CbtmsAn5jFETdBp47ZN0eg7SnsioEiaMzhqw/XJOlWvuSKt2xYtCJhtIhR
+          zoZpOSQbsxb/Jl8JkGl6DlI3ALPnoKmfWb483/o5ks9l8PFvBIls1ODNhL3p7H0xjLrO/qrVn9lCPkdnnwLk6lk6UUxXF+8yIqJH
+          HGbDpwWOSbW6foYLQP6L1cf9t0BHtD9Ue8porPuQxvkIb/5k2wow0IsZa7BWtnWz9Hp2bxg7llyFnwlgllAsOjCytMfPoSeUAc04
+          HwDr/YYgS7CTJbD2LRC7K1FMse3zQVaC1h9QcoGV4IRJLC13K9gAzTXq2/s7/J4AqZeNqXerZk5PgXiMfYaKMO/KIX4QF4VEAJIk
+          57nH2oSJRmfe2lYLmmWhXctMVq9RfBbuYq2a7QWS236A0cnjL8tv70gQj7p20dzmtk7wIpplHZDHcBzl8z8CKXiTgkJe7xWAmboa
+          d6smzl3xHtTDnBaWQs5Ci3dTXMzN8zew40w0tQt15MNWXwe6aFhnkUqIwPRpIAmXI06EyP/PFQ942+h4dfRK65krD9yGEqAl1qgY
+          BXNdIgLOcIMpe/xuCvVyd89/AF/xM3buxhIP7/T9F8adzHc57h58/ondk2U4SZU9/tBayEw2LGWI4ba80yjFX91j5iJ4ANrWW08U
+          8SOPHFj8YFnc5EFYN/EM/RtN/R8zkwDPBAazjKwJhmqSVKo3LaJZcLdYMAcfdk/PKvdjW6hrn0cGhTr2fFyTvaKQ/x1Ff/uCupm9
+          By8+8R8R9G++mWh+SHPAT1E6IT7nttd8Q7th+jUrFuj6elyy5oozA0Xep/8vJMcyFSbwblJP/9rtYR+zpJUNoduv47k9zhjFttt6
+          wCMhEqx3BTtin/8KgNG6OYOQ5d8orEaFTOITolgB0vxnVZOWM2UqZ/8cbR/zB1661HRcVwzgYc7chdiPDRLhcDspikgzn6yxDS1q
+          7WG1u43ADuhpcImtNzyOo1HtehRHJLFev3Os3JIqZSLjfZDHoCm7/pLPElD6mZ8OVQgAuHvi/V8A/QG/RgnJpkRGIsAybb4hnGCk
+          1arwJ9cT+8t9QnOLSJMjkA+lyEECMaTYBySXPu6IDeh0p+RzQYtjJ10tb3EUUw3HdQOkQMTfXK43XDGAIgvV5Oz7mbUg+3aQeNHK
+          EEsORoTyBfJqs0tyfAz/wToK0RXfeJmQC5Dj50MDb+PiaavquPw7ooHw8oZHKD/RqfjdKnvHIiMxHxIgdoHs3swuxcFrhCpiAPQb
+          ydeFOZN0Z/2tcBQD3MmlaNHboYdAlaetWa0V/0MqxRseP/FZP2rI0deNBOrAlQ/c0HhIsFSzQZq8fS3zRPDKChSi/sRRzOb+UC9y
+          5V9W3UFYNSIKegqfZL5yTtXQdH4g6c5PquosRIJtePcKzmfIfUr1AzB4tGKrwsQiCWJZMdkv+Bi3V5+HVzooxp5Z+SoG0kS6h05z
+          R6fmvc7kecGitdXAUAI3tS6HCn+GImRaXDWuI8P8upYhPp2XCROOx/qYyz+qiSPh/hmIRbswtUijVbkZQnzT8wHnKP23yyXcMvV6
+          YvgxQpSzcKulG7dzmu8+j9UCjPteUObSv7lTf8m0fsamsoyYh/rhuoigD1WnRrI619rnv353zPa1qG4FQ8RfAkzUyJ/lm/kxF4Xq
+          1EWkWoKT6KBSmHwUeto4v7UKfkcRdeOPYO2Urxl6bwWyNl0u4v3siILe0qpY10D7/t2iAVw4mrXMKlcOsBWoynEPME9uGQcj7ucQ
+          jwIzGuWrf6lPmM13ZuMPPSBR89jFcjpWT/8NQkhUXMd9mAgXKpK7IQEMufFl4gonh95zaZnFyJg2RQvmUu4ecIfY1Jr7m1NqP7hy
+          Jf01GOHYT0mXmMUk4Nwy9ynx6mCNdvcKJIIZ/Z+NnW0J1wxc87FJgd8gRg9q7WR1CQCd6IvOLojc2+dRB2Ji2PWt2A1cD1iYp8LH
+          Y1+Coji0DrTfeUcKLJfhpfJ+Rfva70SlKlOrqwqJ77DU+nmPpUVCrMC2+jYvj+lLX121iunzPzElMSyXqOg+NpbJ79Zd55s6bewD
+          s6DVzugEcDNjExJzbO3Qe30R070x7QH707rZi9VM0mafQMecGRe5M96swoPtWJjEGZ09VN7rXJB9vuGkYqx7f4ogjFWkBDKYvlZD
+          okmPjEgKRh3Age17VHiuVFXMEQOq32XrLs74pkAeEWIRe273Qp17XYD45YD1TJmIoRseMu114lHXcQ/7ebFrbsCUsVjzmTLVcFSg
+          ta0TqhZ51CbGXy0zBYHSCiuhqNJVQJb97MIhOz32B2Ff3/GpydSbOYkP7/dxhir6u0Dk3g+JmqUNV29exwu4iJKEn5eHed0d+Eh3
+          h/NcVgXbobM7d4ruDYfwgB3YBiXEhHk78kB7BcF0mR5OqeTasIBwHoldwUIciUMxFKr2FeEOSP/rQVy7xqgmkdsg3JTSGmMsCsOx
+          f2X6MY5PFkeJBBMrAeX1Pn6gcPcNm/w1QR7ld5ywGxBg9zHu7MoyIHIEfyjdibEUWLJoWFAORE2q8CzrO7CHoCQcRpbmJUj4A/gq
+          H//mUv0W252ClBjCM3Et7oM8s0zPk1Xyj0rRV0h8hNjcvIF2OJRIalOpdn0wZrTPlSXf0zFMC57yiZsl+VjYzJevJ6MPhauotvbT
+          4Tn61a6sncLaIa4nTFDwqmT37brIbsvIgKU7UQ8a++D9eo/Sit/obqU+R+Za6173Jwh0byn9cjTBSShZlUc+vsEceLm0bbgrVbMk
+          nm1o8d0U4gf4z7jObn1HQ3FxfUMsscNousxjvEe6eGxGy9bqimN8oslkAkwifRy+mRZ0E4ZW8twbl8a/4dudJKOaG/WvsGzsQGeh
+          LTUv9uek8xcSLuK9M+leD8GU2nFCISe7WdxZN0rVabwXuGFAqecKE0AhfgVRhElK9v5T0QchlOOV66TWPiFxzFl39eGBradJesFh
+          t1Z97uZZhBzmlQ5bf32KwpZUYdLtXjIhUGsKg135NHmxJTf4Qu5d6OGOlXRTBk4mAna4QElK0OZK9Vj+qT6d7yWkZgjElkedS+sd
+          /59+plcRn4viIB+ST5G9sn/TFsxvdSFVvG1JTDuYUPG9LzvYZ3e4EnSGQrfWbZ0hpd5U7jsD/BrBBLqXEt7kMZ4rXw8EwOlzjxLa
+          bt5Pddq6DdzY1iet7PS82fnpHQjUnVOr7GyXiyPjysjb7oA+FxzgmNo1GPEmdjrmi2wofeVTOmUXntWCqfNfmcMQUQOcFEPPUZT7
+          7pTzBCbUW84JDfen6dgHwjI/x9KsBnlUxCegdGWUAZ9AnGeDGxW/DL19/TfCezturrElLUGriJ2aer5PRJmUR4JHgBhFnq+GSWAw
+          vcDzNU/tfu2DYZzjCrlHjo6H724XWMpJKkdShKV77nB+61wA5jXC1XVxxrTTBLVVdfl6cvPq1ViQ2snrdL1xDYg134XVhi2Hmk6c
+          iF88RKdx3u5ekPThroNCzsQygmOSuiOwiLfFYhkt3xW9zfXlR5afcop/cvpwdpEHLwXz5bctmBccAWJOhMyyDtckfN2iD51Hk73l
+          var+b/7bDtjCymFcDpWYhVNGU+icNC69T09m90r8kjiDDSl1C+DJPf/wW7/v7v5IQ3WpuAJPez9rRAjdxIMd/LFOi+CWfyYbnxm2
+          oZso1OzuNxwACm4beWswbdsJgJYjknyLmh2d2nS6KylW3tAOsFQE2STJoqTCbld33NfFKAddT8JNN/TOA8UsLsy44YUGRGSxF2LN
+          TPRFe8rn+sn2RlNqPJJmDgnr7dS2iqeG68ARpfG56NXm3GROCtYzPJQH35WjBErHG/yIgWliAQsG9Ydi8CD5LOeLhQ9RCjwBD2Mt
+          eF6VJM5qbgboOhj0DCJlAXdvM/Ubb/30J+tPEb/miURbgavGN01szPW0oIc7RLf2pwGSAUAWrSTrVuXZOXQAp28MSuNN129ILsqN
+          3uDKmMGmuLFIyh9t5x88WbavFGIvbQVq+DZxItgHkeHiJlWUbjXxX7Nz03yfLJZyhUx/fg09+VGSEbVqC4QsrDv+2mZbvyHZ/kxo
+          OumXkZfhoxPf4h0EGpyy3Ttx7QdTEk44l4hknGnuvRyVQxNT1AFj9YU5CDYCvbFfgwHhEH5C9sWHbpPFfkWbDKFHu3kas0ylwTm0
+          w8GeAc09NDb53J8WQAGveegMUyQ4FWTXZ/gjFFQemwB9EByhitGXYkeMgrnMWbYa2EC7fqPZmt7M7Lr7cvSj4ZsJ3oTyP7TvigXY
+          d9wnfbaHo8XPL0mtDds+Hm7UEiPSUIu/tJ26KDdNFEo+zxRczXudoGjbcPmJG+/tnlpskDMEB2Y/vVdpXT6my/icLuKzP+4nxx35
+          mr27+TaghbVgFLCU+upENexaKSUvEreQYpS7gHOPscTR9UrIqkjzVPyv3xQQcY1NEO+zTLOnR4+oh+F6Ev5Sg1LiTFcLH83XrMpH
+          Q6fSEfx8J3sSJTPwlswPQt5Sy0S0oXTQAysciJmWKxC32Z/efzUuLIsO7lb5JVbsE8anETZF6jGwVamWgsxbB3GyyX4WQAxY1raH
+          0swCFAFkLN9tXyXdGYGljFInW4Qn8PuXwpGEd8D5zwX5dzBxuokgjuX7Yi/tOygE6TrMXRcEjjMHdOmW95M/WBRdgvxGZdyiiusg
+          783YlPAESWDtK0jaDiO2WjyqDG0/PLOvvSzB1cO+SaLspkhkpUZkTMc7e3/w5BfE5+XyLL4bhQvogO3jzpFjNSeStOwvjX4II2Fr
+          vz85oERKW2rIWACwrsNtAtgBg01YxsapZDQHnNjB+s5G/JlgXPPdGfuDvjp0sH7DfEiS5Q0LDCbmlSquQesyTxLuJ7E/gJ8dnXlM
+          XxegfcEBGQ8vxsqswNCFT8iXnw2geq14CKM2JR6cyLBE/XNv9ZF9BRq1Myx2iJPkThPG19XBnideun5z0Cb29n42rQmOmzAw94P4
+          mgA5wgJJMx2Ke1UHiBrbg+CTNWuLBrnHMKNbakC3bA//r3/Qpio6cg9lsmBJjafQQ8P2g8bdWXop1rJpana+z8Mh0iUN4qvrcAr4
+          0rSzpbdV6qQvBdOQ000ko6U41e5/6jbnDTS1dpH9h/b8+ZuZ15Vy3K+SGiswMPNWXQFUSJs8AUlFnwU/ZUMIe6WN2hmo6UQ9jswe
+          KBi8x1c6RzGiExGaX46uBHRL0VArrWT3Ir7tpTpVJN1OZNiA3/JpBIYZfXazhBZakMDu2a3W2MVNbWTKi1Hplf446obsLpzwktx6
+          foUm/XOQ42EAO3BImp3uxTAA/lkhITHyXekm7zaNVyiPt7BRho7Qofo64b9laJR6j/w7fcqG3qnRgj0GTNs8QTBrOltqqFJj7P0e
+          pfXdZXVLk9CMZP1az0I7ElN5kOg7FMqFX9wHFEgOtKFAqcNSfskBk2BrAJx/UCMz/7MQgZdo9EQcgj1dlz/BPlgDmdwcYycpvS0X
+          bgg0pLdzBXRgj0+/cZiLKfoVWNJRjarmqH74iRAfeyz1oRW2IbNp0YbAR2Sx8UFYAhT81x5L3RguTI//8OVbF/L92QYxe752+4cQ
+          jzqoGXPzejESBrdBUhojPLzNXBb0j+ATzl0Hw0Nbfezsa7garOkOM0e9f6JHJopxzAe3RO6/3C39WexWyZUzupISXtdme8VHwXpW
+          yZpT7Y7CJQyU2jdwbaEsxU9GAAQtgRgsGF24i8fOqkoqtInPYdHUEYuLeh44MBjuSq2VFpf0XZlVrj7hu0AZsRnzXGOX2RWp2Vw0
+          nhtQCaOJx+WiwZk5QpEeOY3f4nvvw30D5Ok1er2bdwDBi3/o+li1u8SbCn9PPqg5e+uBzYBGLKHGbuNabnjhtD1GxuoU2UOkEAXM
+          oOfmBUmkkCskZFpFmR1ogAZN5joQxRVxIA7vGfZTgTnUY6HFgrnkparWLy1yFA1myYdfuNDaBj5WGuyEUVNVZoAt6VOiJfHBLxMG
+          L1PIPP8ZlhACymbKhbon2ossyZMen/PZ2Qw+GOEsYtGEu/vqBKeDF9z5g15Tt+cpLJ8N3d1pwePmOqziad2c6TIz98eMWnMheAax
+          dMsMxxi94p3XEpr6fu+nYsNR+X3k2FJP/rbW9v04hXk8GqCmTP2JSa2RvzNrjw7tHTKjBVOM8GU94pb37ULXgRjqnibmtGv3YDzu
+          6IkPxn9UFBZ8JGuuxhgAAhJY0Y0TdshMh6QlORBAqSZJWGSM0VUg6aQZfqrBkv20no34SjZKBNYjMM8tvvZoRE7/niltrRA7PDSx
+          vI0z+zIeScCfj6pCJFSsY+bAfr3ORrprpjtxWrwKtW6RZ1lDW6GDmi6PxsY2UH4mlwXz3yR9lKS3JUNydGcvMDucySbHZPqJK6BV
+          a2i4E3kiNkS6fcMjYIcGM+Np0Rd4VkEzjDeLnH2e2gfaMlDP2ytDqZkPx+mNwFiMeAH9AqTBPGNhqBSu/pTYh7bNKo25QMTGffZR
+          PpWAbPHA+sEIjRYPcKENNchOvD6uiLIH7adyYX5ox3c/MRpXRcn1Y5aijeqqlhebQSVJDS0TRVKeOX4W5psKJbLeXPGK5QdiKFQQ
+          VpiUXIuG5Xy1LT6No/xniBnrJw0mY637dzOTz/Op/Ig4mmAD3jNg1XndlP4l+/ShBVprJ5opkVWMop2is4PL9kxNcnZTfn+MRwig
+          tZ7pl0JU2XUURqvsGeAV5lN1RZWGUjPRgT4H0ThbKlG6fyzM78VyqoZZbz4qhs6ltnWRGQhDb7WqQLoT2uEv5EeNwVBaCdiMOImF
+          yIpnw2E6O7UXsiuozzpBhy0Zs3ByS7fdv5Ieg3rXrCG+uv7CmY3jXi/6/ozxDs0PZINyF6Hr9ySJ8Iqj00iwDD9hfq4u2mT0Vll7
+          ynDqw2RLllzWHqwOI9XGWCR1/cVtv7xm8naX3vWxGLmwh80QC77Jqzan7PgLA8E37vZLEo4MXcyXc+uaisCAKD2cIHwm4d56vWHu
+          EAkZg+7LYw+USKh2kC9A1lB9QcnQqlQWaA0wvknoVJyfcyDJiz7Nz1kQxc/g74mvCnRTKudK0uPM2z1meyU2sd1DBoTfCauKvcYP
+          FucnKD9zjqnEwc284YH7CwkqojyXs18+CSVAV012q2i6FEnBysDUtMD1HU6XlfGIBZueQwoUTDVT8WKtsSk+G4JSmH47MZM18NtF
+          1Sia4aty1tgzC/AQ9IhDBGRWWYfCRymPXWuyYSa1DRNAFV16S32xSp85iR9fKnSVjj09LTeO7sqObf6SLkTmpCuLdCtyJUzEpxO7
+          WVVl5PswX4u9eA+sP2NMuJnBx3rhF3Zm8tjFQofmIbEqphlxopCRj8KolfxHzslpxjiOkfjKxMhCemAdFhL+pD+qWwfsb38UHBLn
+          j2hYdp3KhL+hQHp7ybZzdtNry95Kl3v0CGjNVozrAlIvnoUaUsQ7h3Ze2bTf9mj6chWzORviH6i3AwrdAvZkRpFf/4jJDc+8nFLd
+          EXO+4eJgDU1gQbhfbmL0AUeGTSgAKt2wHzhNN+j1QZ9+n2HR79EDGh6uKwSjWJOslBfOmGQSN1sDoWAFQXE8Q9MWG+iizIf9HEyE
+          7VOs41hXeufLDF1hyGfgVqgbc7slNRDFlR3v3wErM4dnn/HdNcttvvjLoTHyaKcP8QyNZ5saXNadakY3BGuk18CT6hxMN1rDoId6
+          Vs5PDFQB3V+wF2ZvD2XAi94BuQE3r7LbS4qGAFOc42jm16Fp3K2e1BIHHW5AYs1/RMoPeSh/StZ5FnMMIGMilu1G58IU+KI25EGe
+          84MLQwVevG1mz5aqCsYt7LcpQNPlpGP+6e2/WxeiZf7B1VobxoudpFSOrt3GpHs6jDZ9tZk9apLdQ6uwucyY2/c15vMvns6+J/1d
+          yZsntfaqNI+2ZOx4zFt2yPtQ/fHjR6BKTAGQ+F4Jsjd04RyDAGENfxFV+m57/vCxeBoIirYGxAbihNOJG/47i3EjeR84kIHpKjmJ
+          iGk0D4McqYpaep4Gxx69Pv/s7ecYv7G7i/DgsbGNT6V1MuXSl/54pqRSeZMJaIL8WUmaDCwxRqpHvBUq0Hbb4kFcTmqMlT7l+qDx
+          L5cRO4gMvnXaioJgMvKEDiILE8fTP1ZPlWsBXJmcDPpz4mOp4BMjWMMK+lFvKsNGXbyp7QuuuAcBhTI6T+HfeD6uwo4joGtRQBiy
+          Mj3/bW1KusQr7LL7LJSLX3MgwtJ8v+luJNt7lKvNb21oPEHl3f+87yC8+4c1LRjvoYFPDmDpvEhUCnUGjD4cS886m4CwEp7URtmh
+          +qFG4tijw20L4A7cMfXOgiBTDz7Wb+E5T5hJAoi694h/cuU8qf+Yfkyi6PVLxbbuXC8fRw+Vk3K9IbOxofOfxI+rxVAUJvZpxKba
+          H0h5Of3cCdZjeASv6ifFyHPXx4eFZHQy84xm2bygAA==
+          END
+      - name: Get the offline wake word model
         run: |
           curl -L --fail --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
           unzip -q model.zip
@@ -464,5 +1084,5 @@ jobs:
         run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-apk
+          name: Leo-apk
           path: app/build/outputs/apk/debug/app-debug.apk
