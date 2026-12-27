@@ -1,0 +1,131 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create the project
+        run: |
+          mkdir -p app/src/main/java/com/anurag/earcheck
+
+          cat > settings.gradle.kts <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include(":app")
+          END
+
+          cat > build.gradle.kts <<'END'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          END
+
+          cat > app/build.gradle.kts <<'END'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.anurag.earcheck"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.anurag.earcheck"
+                  minSdk = 31
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          END
+
+          cat > app/src/main/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Ear Check" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END
+
+          cat > app/src/main/java/com/anurag/earcheck/MainActivity.kt <<'END'
+          package com.anurag.earcheck
+
+          import android.app.Activity
+          import android.media.AudioDeviceInfo
+          import android.media.AudioManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val audio = getSystemService(AudioManager::class.java)
+                  val result = TextView(this).apply {
+                      textSize = 18f
+                      text = "Plug in the earphones, then tap the button."
+                  }
+                  val button = Button(this).apply { text = "Check earphones" }
+
+                  fun name(d: AudioDeviceInfo) = when (d.type) {
+                      AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
+                      AudioDeviceInfo.TYPE_USB_DEVICE -> "USB audio device"
+                      AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
+                      AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
+                      AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
+                      AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
+                      AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth call audio"
+                      else -> "Other (type ${d.type})"
+                  }
+
+                  fun list(items: List<AudioDeviceInfo>) = items.joinToString("\n") { "  - " + name(it) }
+
+                  button.setOnClickListener {
+                      val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                      val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
+                      val calls = audio.availableCommunicationDevices
+                      result.text = "${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n\n" +
+                          "All outputs:\n${list(outputs)}\n\n" +
+                          "All microphones:\n${list(inputs)}\n\n" +
+                          "Allowed for calls:\n${list(calls)}"
+                  }
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(48, 120, 48, 48)
+                      addView(button)
+                      addView(result)
+                  }
+                  setContentView(ScrollView(this).apply { addView(box) })
+              }
+          }
+          END
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EarCheck-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
