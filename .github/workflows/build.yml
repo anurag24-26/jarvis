@@ -74,7 +74,6 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -85,6 +84,7 @@ jobs:
                       <category android:name="android.intent.category.LAUNCHER" />
                   </intent>
                   <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+                  <intent><action android:name="android.speech.RecognitionService" /></intent>
               </queries>
               <application android:label="Jarvis" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
@@ -110,9 +110,7 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.provider.Settings
-          import android.text.InputType
           import android.widget.Button
-          import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
@@ -129,12 +127,6 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
-                  val key = EditText(this).apply {
-                      hint = "Gemini API key (only for brainstorm)"
-                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                      setText(prefs.getString("key", ""))
-                  }
                   status = TextView(this).apply { textSize = 18f }
 
                   fun button(label: String, action: () -> Unit) = Button(this).apply {
@@ -145,18 +137,23 @@ jobs:
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setPadding(48, 120, 48, 48)
-                      addView(key)
                       addView(button("Allow opening apps") {
                           startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                       })
                       addView(button("Start Jarvis") {
-                          prefs.edit().putString("key", key.text.toString().trim()).apply()
                           if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                               requestPermissions(
                                   arrayOf(Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"), 1
                               )
                           } else {
                               startForegroundService(Intent(this@MainActivity, JarvisService::class.java))
+                          }
+                      })
+                      addView(button("Talk now") {
+                          if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                              startForegroundService(
+                                  Intent(this@MainActivity, JarvisService::class.java).setAction("talk")
+                              )
                           }
                       })
                       addView(button("Stop Jarvis") {
@@ -185,143 +182,204 @@ jobs:
           import android.app.Notification
           import android.app.NotificationChannel
           import android.app.NotificationManager
+          import android.app.PendingIntent
           import android.app.SearchManager
           import android.app.Service
           import android.content.Intent
           import android.content.pm.ServiceInfo
           import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.os.Bundle
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
           import android.provider.MediaStore
           import android.provider.Settings
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
           import android.speech.tts.UtteranceProgressListener
           import android.view.KeyEvent
-          import org.json.JSONArray
           import org.json.JSONObject
           import org.vosk.Model
           import org.vosk.Recognizer
           import org.vosk.android.RecognitionListener
           import org.vosk.android.SpeechService
           import org.vosk.android.StorageService
-          import java.net.HttpURLConnection
-          import java.net.URL
 
+          // Two stages: Vosk listens offline only for "hey jarvis",
+          // then Android's own speech recognition hears the command.
           class JarvisService : Service(), RecognitionListener {
               companion object {
                   @Volatile var status = "Stopped"
               }
 
               private val handler = Handler(Looper.getMainLooper())
-              private var speech: SpeechService? = null
+              private var model: Model? = null
+              private var recognizer: Recognizer? = null
+              private var wakeMic: SpeechService? = null
+              private var command: SpeechRecognizer? = null
               private var tts: TextToSpeech? = null
               private var ttsReady = false
               private var started = false
               private var destroyed = false
-              private var awakeUntil = 0L
-              private var chatUntil = 0L
-              private var thinking = false
-              private var history = JSONArray()
-
-              // Only react when called by name. The extra spellings are common mishearings.
-              private val wake = Regex("(?:\\b(?:hey|hay|hi|ok|a) |^)(?:jarvis|jervis|jarvi|travis)\\b\\s*(.*)")
+              private var busy = false
+              private var speaking = false
 
               override fun onBind(intent: Intent?): IBinder? = null
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-                  if (started) return START_NOT_STICKY
+                  if (started) {
+                      if (intent?.action == "talk") wakeUp()
+                      return START_NOT_STICKY
+                  }
                   started = true
                   getSystemService(NotificationManager::class.java).createNotificationChannel(
                       NotificationChannel("jarvis", "Jarvis", NotificationManager.IMPORTANCE_LOW)
                   )
+                  val talk = PendingIntent.getService(
+                      this, 0, Intent(this, JarvisService::class.java).setAction("talk"), PendingIntent.FLAG_IMMUTABLE
+                  )
                   val note = Notification.Builder(this, "jarvis")
                       .setContentTitle("Jarvis is listening")
+                      .setContentText("Say Hey Jarvis, or tap to talk")
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setContentIntent(talk)
                       .build()
                   startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
 
-                  status = "Loading voice model..."
+                  status = "Loading wake word..."
                   tts = TextToSpeech(this) { result ->
                       ttsReady = result == TextToSpeech.SUCCESS
                       tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                           override fun onStart(utteranceId: String?) {}
-                          override fun onDone(utteranceId: String?) { resumeSoon() }
+                          override fun onDone(utteranceId: String?) { handler.post { finishSpeaking() } }
                           @Deprecated("Deprecated in Java")
-                          override fun onError(utteranceId: String?) { resumeSoon() }
+                          override fun onError(utteranceId: String?) { handler.post { finishSpeaking() } }
                       })
                   }
-                  StorageService.unpack(this, "model-en-in", "model", { model: Model ->
+                  StorageService.unpack(this, "model-wake", "model", { loaded: Model ->
                       if (!destroyed) {
-                          try {
-                              speech = SpeechService(Recognizer(model, 16000.0f), 16000.0f)
-                              speech?.startListening(this)
-                              status = "Listening. Say: Hey Jarvis"
-                          } catch (e: Exception) {
-                              status = "Microphone error: ${e.message}"
-                          }
+                          model = loaded
+                          listenForWake()
                       }
                   }, { e -> status = "Model error: ${e.message}" })
                   return START_NOT_STICKY
               }
 
-              private fun resumeSoon() {
-                  handler.postDelayed({
-                      speech?.reset()
-                      speech?.setPause(false)
-                  }, 400)
-              }
-
-              // The mic is paused while Jarvis talks, so it does not hear itself
-              private fun say(text: String) {
-                  status = "Jarvis: $text"
-                  if (!ttsReady) return
-                  speech?.setPause(true)
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
-              }
-
-              override fun onResult(hypothesis: String?) {
-                  val heard = JSONObject(hypothesis ?: return).optString("text").trim()
-                  if (heard.isEmpty() || thinking) return
-                  status = "Heard: $heard"
-                  val now = System.currentTimeMillis()
-                  val match = wake.find(heard)
-                  if (match != null) {
-                      val command = match.groupValues[1].trim()
-                      if (command.isEmpty()) {
-                          awakeUntil = now + 10000
-                          say("Yes?")
-                      } else handle(command)
-                  } else if (now < chatUntil) {
-                      if (heard == "done" || heard == "stop" || heard == "that's all") {
-                          chatUntil = 0
-                          say("Okay, we can continue later.")
-                      } else ask(heard)
-                  } else if (now < awakeUntil) {
-                      handle(heard)
+              private fun listenForWake() {
+                  val m = model ?: return
+                  if (destroyed || wakeMic != null) return
+                  busy = false
+                  try {
+                      val r = Recognizer(m, 16000.0f, "[\"hey jarvis\", \"[unk]\"]")
+                      recognizer = r
+                      wakeMic = SpeechService(r, 16000.0f).also { it.startListening(this) }
+                      status = status.substringBefore("\n\n") + "\n\nSay: Hey Jarvis"
+                  } catch (e: Exception) {
+                      status = "Microphone error: ${e.message}"
                   }
               }
 
-              private fun handle(command: String) {
-                  awakeUntil = 0
-                  chatUntil = 0
-                  val words = command.split(" ")
-                  val first = words.first()
-                  val rest = words.drop(1).joinToString(" ")
+              // Android allows one of our listeners to use the mic at a time
+              private fun stopWake() {
+                  wakeMic?.stop()
+                  wakeMic?.shutdown()
+                  wakeMic = null
+                  recognizer?.close()
+                  recognizer = null
+              }
+
+              private fun check(json: String?, field: String) {
+                  if (!busy && json != null && JSONObject(json).optString(field).contains("jarvis")) wakeUp()
+              }
+
+              private fun wakeUp() {
+                  if (busy || model == null) return
+                  busy = true
+                  handler.post {
+                      stopWake()
+                      if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                          status = "Speech recognition is not available. Enable the Google app."
+                          listenForWake()
+                          return@post
+                      }
+                      val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+                      tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+                      handler.postDelayed({
+                          tone.release()
+                          listenForCommand()
+                      }, 250)
+                  }
+              }
+
+              private fun listenForCommand() {
+                  if (destroyed) return
+                  status = "Listening to you..."
+                  val r = SpeechRecognizer.createSpeechRecognizer(this)
+                  command = r
+                  r.setRecognitionListener(object : android.speech.RecognitionListener {
+                      override fun onResults(results: Bundle?) {
+                          val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                          closeCommand()
+                          handle(heard)
+                          if (!speaking) resumeWake()
+                      }
+                      override fun onError(error: Int) {
+                          closeCommand()
+                          status = "I did not catch that (code $error)"
+                          resumeWake()
+                      }
+                      override fun onReadyForSpeech(params: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(rmsdB: Float) {}
+                      override fun onBufferReceived(buffer: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onPartialResults(partialResults: Bundle?) {}
+                      override fun onEvent(eventType: Int, params: Bundle?) {}
+                  })
+                  r.startListening(
+                      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                          .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                  )
+              }
+
+              private fun closeCommand() {
+                  command?.destroy()
+                  command = null
+              }
+
+              private fun resumeWake() {
+                  handler.postDelayed({ listenForWake() }, 500)
+              }
+
+              private fun say(text: String) {
+                  status = "Jarvis: $text"
+                  if (!ttsReady) return
+                  speaking = true
+                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+              }
+
+              private fun finishSpeaking() {
+                  speaking = false
+                  resumeWake()
+              }
+
+              private fun handle(options: List<String>) {
+                  val verbs = listOf("open", "launch", "play", "pause", "stop")
+                  val all = options.map { it.lowercase().removePrefix("hey jarvis").removePrefix("jarvis").trim() }
+                  val text = all.firstOrNull { it.substringBefore(" ") in verbs } ?: all.firstOrNull() ?: return
+                  status = "Heard: $text"
+                  val first = text.substringBefore(" ")
+                  val rest = text.substringAfter(" ", "")
                   when {
-                      command == "stop listening" -> { status = "Stopped"; stopSelf() }
-                      command == "pause" || command == "stop" || command.endsWith("music") && first in listOf("stop", "pause") -> pauseMusic()
+                      text == "stop listening" -> { status = "Stopped"; destroyed = true; stopSelf() }
+                      text == "pause" || text == "stop" || text == "stop music" || text == "pause music" -> pauseMusic()
                       first == "open" || first == "launch" -> openApp(rest)
                       first == "play" -> play(if (rest == "music" || rest == "some music") "" else rest)
-                      command.contains("brain storm") || command.contains("brainstorm") -> {
-                          history = JSONArray()
-                          val topic = command.substringAfter("storm").trim().removePrefix("about ").removePrefix("on ")
-                          if (topic.isEmpty()) {
-                              chatUntil = System.currentTimeMillis() + 60000
-                              say("Sure. What is the idea?")
-                          } else ask("Let's brainstorm about $topic")
-                      }
-                      else -> say("I can open apps, play music, or brainstorm.")
+                      else -> say("I heard $text. I can open apps and play music.")
                   }
               }
 
@@ -375,58 +433,8 @@ jobs:
                   status = "Paused"
               }
 
-              private fun message(role: String, text: String) = JSONObject()
-                  .put("role", role)
-                  .put("parts", JSONArray().put(JSONObject().put("text", text)))
-
-              private fun ask(text: String) {
-                  val key = getSharedPreferences("jarvis", MODE_PRIVATE).getString("key", "").orEmpty()
-                  if (key.isEmpty()) return say("Add your Gemini key to brainstorm.")
-                  thinking = true
-                  status = "Thinking about: $text"
-                  history.put(message("user", text))
-                  val body = JSONObject()
-                      .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                          "You are Jarvis, a brainstorming partner. Reply in under 60 words of plain spoken text, " +
-                          "then ask one question. The user's words come from speech recognition and may have errors."))))
-                      .put("contents", history)
-                      .toString()
-                  Thread {
-                      val reply = try {
-                          val con = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
-                              .openConnection() as HttpURLConnection
-                          con.requestMethod = "POST"
-                          con.connectTimeout = 15000
-                          con.readTimeout = 40000
-                          con.doOutput = true
-                          con.setRequestProperty("Content-Type", "application/json")
-                          con.setRequestProperty("x-goog-api-key", key)
-                          con.outputStream.use { it.write(body.toByteArray()) }
-                          if (con.responseCode != 200) throw Exception("error ${con.responseCode}")
-                          val parts = JSONObject(con.inputStream.bufferedReader().readText())
-                              .getJSONArray("candidates").getJSONObject(0)
-                              .getJSONObject("content").getJSONArray("parts")
-                          (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }
-                      } catch (e: Exception) {
-                          handler.post {
-                              thinking = false
-                              history = JSONArray()
-                              say("I could not reach Gemini, ${e.message}")
-                          }
-                          return@Thread
-                      }
-                      handler.post {
-                          thinking = false
-                          if (!destroyed) {
-                              history.put(message("model", reply))
-                              chatUntil = System.currentTimeMillis() + 90000
-                              say(reply.replace("*", "").replace("#", ""))
-                          }
-                      }
-                  }.start()
-              }
-
-              override fun onPartialResult(hypothesis: String?) {}
+              override fun onPartialResult(hypothesis: String?) { check(hypothesis, "partial") }
+              override fun onResult(hypothesis: String?) { check(hypothesis, "text") }
               override fun onFinalResult(hypothesis: String?) {}
               override fun onTimeout() {}
               override fun onError(exception: Exception?) {
@@ -436,8 +444,8 @@ jobs:
               override fun onDestroy() {
                   destroyed = true
                   handler.removeCallbacksAndMessages(null)
-                  speech?.stop()
-                  speech?.shutdown()
+                  stopWake()
+                  closeCommand()
                   tts?.shutdown()
                   status = "Stopped"
                   super.onDestroy()
@@ -446,11 +454,11 @@ jobs:
           END
       - name: Get the offline voice model
         run: |
-          curl -L --fail --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip
+          curl -L --fail --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
           unzip -q model.zip
           mkdir -p app/src/main/assets
-          mv vosk-model-small-en-in-0.4 app/src/main/assets/model-en-in
-          date +%s > app/src/main/assets/model-en-in/uuid
+          mv vosk-model-small-en-us-0.15 app/src/main/assets/model-wake
+          date +%s > app/src/main/assets/model-wake/uuid
           test -f jarvis.keystore || keytool -genkeypair -keystore jarvis.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Jarvis
       - name: Build
         run: gradle assembleDebug --no-daemon
