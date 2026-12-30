@@ -1,4 +1,4 @@
-name: Build Leo
+name: Build Leo Lite
 on:
   push:
   workflow_dispatch:
@@ -17,47 +17,34 @@ jobs:
       - name: Keep the same signing key, so updates install over the old app
         uses: actions/cache@v4
         with:
-          path: jarvis.keystore
-          key: jarvis-signing-key
+          path: leo.keystore
+          key: leo-lite-signing-key
       - name: Project files
         run: |
-          mkdir -p .
+          mkdir -p app/src/main/java/com/anurag/leo/lite app/src/main/res/drawable-nodpi
           cat > settings.gradle.kts <<'END'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include(":app")
           END
-          mkdir -p .
-          cat > gradle.properties <<'END'
-          org.gradle.jvmargs=-Xmx2g
-          END
-          mkdir -p .
           cat > build.gradle.kts <<'END'
-          plugins {
-              id("com.android.application") version "8.7.3" apply false
-              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
-          }
+          plugins { id("com.android.application") version "8.7.3" apply false }
           END
-          mkdir -p app
           cat > app/build.gradle.kts <<'END'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
+          plugins { id("com.android.application") }
           android {
-              namespace = "com.anurag.leo"
+              namespace = "com.anurag.leo.lite"
               compileSdk = 35
               defaultConfig {
-                  applicationId = "com.anurag.leo"
-                  minSdk = 31
+                  applicationId = "com.anurag.leo.lite"
+                  minSdk = 28
                   targetSdk = 34
                   versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
                   versionName = "1.0"
-                  ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
               }
               signingConfigs {
                   getByName("debug") {
-                      storeFile = rootProject.file("jarvis.keystore")
+                      storeFile = rootProject.file("leo.keystore")
                       storePassword = "android"
                       keyAlias = "androiddebugkey"
                       keyPassword = "android"
@@ -66,1164 +53,481 @@ jobs:
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
+                  encoding = "UTF-8"
               }
-              kotlinOptions { jvmTarget = "17" }
-          }
-          dependencies {
-              implementation("net.java.dev.jna:jna:5.13.0@aar")
-              implementation("com.alphacephei:vosk-android:0.3.47@aar")
           }
           END
-          mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
               <uses-permission android:name="android.permission.CALL_PHONE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-feature android:name="android.hardware.telephony" android:required="false" />
-              <queries>
-                  <intent>
-                      <action android:name="android.intent.action.MAIN" />
-                      <category android:name="android.intent.category.LAUNCHER" />
-                  </intent>
-                  <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
-                  <intent><action android:name="android.speech.RecognitionService" /></intent>
-              </queries>
-              <application android:label="Leo" android:icon="@mipmap/ic_launcher"
+              <application android:label="Leo" android:icon="@drawable/leo_art"
                   android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-                  <service android:name=".LeoService" android:exported="false"
-                      android:foregroundServiceType="microphone" />
-                  <service android:name=".LeoAccess" android:exported="true"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/leo_access" />
-                  </service>
               </application>
           </manifest>
           END
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/leo_access.xml <<'END'
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagReportViewIds"
-              android:canRetrieveWindowContent="true"
-              android:notificationTimeout="100"
-              android:packageNames="com.whatsapp" />
-          END
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/colors.xml <<'END'
-          <resources><color name="icon_bg">#000000</color></resources>
-          END
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/icon_front.xml <<'END'
-          <inset xmlns:android="http://schemas.android.com/apk/res/android"
-              android:drawable="@drawable/leo_art" android:inset="14%" />
-          END
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
-          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'END'
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@color/icon_bg" />
-              <foreground android:drawable="@drawable/icon_front" />
-          </adaptive-icon>
-          END
-      - name: Ui.kt
+      - name: Match.java
         run: |
-          mkdir -p app/src/main/java/com/anurag/leo
-          cat > app/src/main/java/com/anurag/leo/Ui.kt <<'END'
-          package com.anurag.leo
+          cat > app/src/main/java/com/anurag/leo/lite/Match.java <<'END'
+          package com.anurag.leo.lite;
 
-          import android.content.Context
-          import android.graphics.Canvas
-          import android.graphics.LinearGradient
-          import android.graphics.Paint
-          import android.graphics.RadialGradient
-          import android.graphics.Shader
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
-          import android.view.Gravity
-          import android.view.View
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import kotlin.math.abs
-          import kotlin.math.sin
+          import java.text.Normalizer;
+          import java.util.*;
 
-          // Two looks: dark glassmorphism and light minimal
-          class Skin(val dark: Boolean) {
-              private fun c(d: Long, l: Long) = (if (dark) d else l).toInt()
-              val bgTop = c(0xFF1C0F33, 0xFFF4F4F6)
-              val bgBottom = c(0xFF0B0713, 0xFFF4F4F6)
-              val text = c(0xFFFFFFFF, 0xFF16171D)
-              val muted = c(0xFFB6ACC9, 0xFF6C6E78)
-              val card = c(0x1AFFFFFF, 0xFFFFFFFF)
-              val line = c(0x33FFFFFF, 0xFFE4E4EA)
-              val red = c(0xFFEF3E5C, 0xFFC4202C)
-              val violet = c(0xFF9B5CF6, 0xFFC4202C)
-              val sheet = c(0xFF140C24, 0xFFF4F4F6)
-          }
+          // Understands the spoken words and compares them with contact names. No Android code here.
+          final class Match {
+              static final int CALL = 1, SONG = 2, SEARCH = 3, UNKNOWN = 0;
 
-          fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-          fun Context.shape(fill: Int, radius: Int, stroke: Int = 0) = GradientDrawable().apply {
-              setColor(fill)
-              cornerRadius = dp(radius).toFloat()
-              if (stroke != 0) setStroke(dp(1), stroke)
-          }
-
-          fun Context.label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-              text = value
-              textSize = size
-              setTextColor(color)
-              if (bold) typeface = Typeface.DEFAULT_BOLD
-          }
-
-          fun Context.pill(value: String, fill: Int, color: Int, stroke: Int = 0, action: () -> Unit) =
-              label(value, 17f, color, true).apply {
-                  gravity = Gravity.CENTER
-                  background = shape(fill, 30, stroke)
-                  isClickable = true
-                  setOnClickListener { action() }
+              static final class Task {
+                  final int kind;
+                  final String words;
+                  Task(int kind, String words) { this.kind = kind; this.words = words; }
               }
 
-          fun LinearLayout.add(
-              view: View,
-              width: Int = LinearLayout.LayoutParams.MATCH_PARENT,
-              height: Int = LinearLayout.LayoutParams.WRAP_CONTENT,
-              top: Int = 0
-          ) {
-              addView(view, LinearLayout.LayoutParams(width, height).apply {
-                  topMargin = context.dp(top)
-                  gravity = Gravity.CENTER_HORIZONTAL
-              })
-          }
+              private static final String CALL_WORD = "(?:call|phone|कॉल|काल|फोन|फ़ोन)";
 
-          // The round waveform. It moves only while Leo is listening or speaking.
-          class OrbView(context: Context, private val skin: Skin) : View(context) {
-              var active = false
-                  set(value) {
-                      field = value
-                      invalidate()
-                  }
-              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val bars = floatArrayOf(0.25f, 0.5f, 0.8f, 0.45f, 1f, 0.6f, 0.85f, 0.4f, 0.22f)
-
-              override fun onDraw(canvas: Canvas) {
-                  val cx = width / 2f
-                  val cy = height / 2f
-                  val r = minOf(width, height) / 2f - context.dp(10)
-                  paint.style = Paint.Style.FILL
-                  if (skin.dark) {
-                      paint.shader = RadialGradient(cx, cy, r, 0x559B5CF6, 0x00000000, Shader.TileMode.CLAMP)
-                      canvas.drawCircle(cx, cy, r, paint)
-                      paint.shader = LinearGradient(cx - r, cy, cx + r, cy, skin.violet, skin.red, Shader.TileMode.CLAMP)
-                      paint.style = Paint.Style.STROKE
-                      paint.strokeWidth = context.dp(4).toFloat()
-                      canvas.drawCircle(cx, cy, r, paint)
-                  } else {
-                      paint.shader = null
-                      paint.color = skin.red
-                      canvas.drawCircle(cx, cy, r, paint)
-                      paint.shader = null
-                      paint.color = -1
-                  }
-                  paint.style = Paint.Style.STROKE
-                  paint.strokeCap = Paint.Cap.ROUND
-                  paint.strokeWidth = r / 14
-                  val gap = r / 7
-                  val time = System.currentTimeMillis() / 160.0
-                  bars.forEachIndexed { i, h ->
-                      val move = if (active) 0.45f + 0.55f * abs(sin(time + i * 0.9)).toFloat() else 1f
-                      val half = r * 0.45f * h * move
-                      val x = cx + (i - 4) * gap
-                      canvas.drawLine(x, cy - half, x, cy + half, paint)
-                  }
-                  paint.shader = null
-                  if (active) postInvalidateDelayed(40)
+              static Task understand(String said) {
+                  String t = said.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
+                  if (t.matches("^(.+?) (?:को|ko) " + CALL_WORD + "( .*)?$"))
+                      return new Task(CALL, t.replaceFirst(" (?:को|ko) " + CALL_WORD + "( .*)?$", ""));
+                  if (t.matches("^" + CALL_WORD + " .+"))
+                      return new Task(CALL, strip(t, "call", "phone", "कॉल", "काल", "फोन", "फ़ोन", "to", "करो", "karo", "लगाओ", "lagao"));
+                  if (has(t, "youtube", "यूट्यूब", "song", "songs", "गाना", "गाने", "gana", "gaana", "भजन", "bhajan")
+                          || t.startsWith("play ") || has(t, "बजाओ", "सुनाओ", "bajao", "sunao"))
+                      return new Task(SONG, song(t));
+                  if (has(t, "search", "google", "सर्च", "गूगल"))
+                      return new Task(SEARCH, query(t));
+                  return new Task(UNKNOWN, t);
               }
-          }
-          END
-      - name: MainActivity.kt
-        run: |
-          mkdir -p app/src/main/java/com/anurag/leo
-          cat > app/src/main/java/com/anurag/leo/MainActivity.kt <<'END'
-          package com.anurag.leo
 
-          import android.Manifest
-          import android.app.Activity
-          import android.app.AlertDialog
-          import android.content.Intent
-          import android.content.pm.PackageManager
-          import android.graphics.drawable.GradientDrawable
-          import android.net.Uri
-          import android.os.Bundle
-          import android.os.Handler
-          import android.os.Looper
-          import android.provider.Settings
-          import android.view.Gravity
-          import android.view.View
-          import android.view.WindowInsetsController
-          import android.widget.FrameLayout
-          import android.widget.LinearLayout
-          import android.widget.ScrollView
-          import android.widget.TextView
+              static String song(String t) {
+                  return strip(t, "youtube", "यूट्यूब", "पर", "par", "on", "play", "बजाओ", "चलाओ", "सुनाओ", "लगाओ",
+                          "bajao", "chalao", "sunao", "lagao", "search", "सर्च", "करो", "karo");
+              }
 
-          class MainActivity : Activity() {
-              private val handler = Handler(Looper.getMainLooper())
-              private lateinit var skin: Skin
-              private lateinit var orb: OrbView
-              private lateinit var bigOrb: OrbView
-              private lateinit var stateText: TextView
-              private lateinit var startText: TextView
-              private lateinit var exchange: TextView
-              private lateinit var liveTitle: TextView
-              private lateinit var liveText: TextView
-              private lateinit var recent: LinearLayout
-              private lateinit var listening: View
-              private lateinit var permissions: View
-              private lateinit var permissionRows: LinearLayout
-              private var hideListening = false
-              private var shownHistory: String? = null
+              static String query(String t) {
+                  return strip(t, "google", "गूगल", "search", "सर्च", "करो", "karo", "पर", "par", "on");
+              }
 
-              private val refresh = object : Runnable {
-                  override fun run() {
-                      update()
-                      handler.postDelayed(this, 300)
+              static String name(String t) {
+                  Task task = understand(t);
+                  return task.kind == CALL ? task.words : t.trim();
+              }
+
+              private static boolean has(String text, String... words) {
+                  List<String> all = Arrays.asList(text.split(" "));
+                  for (String w : words) if (all.contains(w)) return true;
+                  return false;
+              }
+
+              private static String strip(String text, String... words) {
+                  List<String> drop = Arrays.asList(words);
+                  StringBuilder out = new StringBuilder();
+                  for (String w : text.split(" ")) if (!drop.contains(w)) out.append(w).append(' ');
+                  return out.toString().trim();
+              }
+
+              // Hindi script to English letters (Android 9 has no built-in converter for this)
+              private static final Map<Character, String> LETTERS = new HashMap<>();
+              private static final Map<Character, String> MATRAS = new HashMap<>();
+              static {
+                  fill(LETTERS, "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ",
+                          "k kh g gh n ch chh j jh n t th d dh n t th d dh n p f b bh m y r l v sh sh s h l");
+                  fill(LETTERS, "अआइईउऊऋएऐओऔऑ", "a a i i u u ri e ai o au o");
+                  fill(MATRAS, "ािीुूृेैोौॉ", "a i i u u ri e ai o au o");
+              }
+
+              private static void fill(Map<Character, String> map, String from, String to) {
+                  String[] values = to.split(" ");
+                  for (int i = 0; i < from.length(); i++) map.put(from.charAt(i), values[i]);
+              }
+
+              static String latin(String text) {
+                  String s = Normalizer.normalize(text, Normalizer.Form.NFD).replace("\u093C", "");
+                  StringBuilder out = new StringBuilder();
+                  for (int i = 0; i < s.length(); i++) {
+                      char c = s.charAt(i);
+                      if (c == 'ं' || c == 'ँ') out.append('n');
+                      else if (MATRAS.containsKey(c)) out.append(MATRAS.get(c));
+                      else if (LETTERS.containsKey(c)) {
+                          out.append(LETTERS.get(c));
+                          boolean consonant = c >= 'क' && c <= 'ह';
+                          char next = i + 1 < s.length() ? s.charAt(i + 1) : ' ';
+                          if (consonant && (LETTERS.containsKey(next) || next == 'ं' || next == 'ँ')) out.append('a');
+                      } else if (c != '\u094D') out.append(c);
+                  }
+                  // drop accents from names like "Réena"
+                  return Normalizer.normalize(out, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+              }
+
+              private static final Map<String, String> FAMILY = new HashMap<>();
+              static {
+                  String[] groups = {
+                          "papa pappa pita dad daddy father bapu",
+                          "mummy mumma mammi mami_ mom mother maa ma mata amma",
+                          "bhai bhaiya bhaiyya bhaiia brother bro",
+                          "didi sister sis behen bahan bahen"
+                  };
+                  for (String g : groups) {
+                      String[] words = g.split(" ");
+                      for (String w : words) FAMILY.put(w, words[0]);
                   }
               }
 
-              private fun prefs() = getSharedPreferences("leo", MODE_PRIVATE)
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  skin = Skin(prefs().getBoolean("dark", true))
-                  window.statusBarColor = skin.bgTop
-                  window.navigationBarColor = skin.bgBottom
-                  val frame = FrameLayout(this)
-                  frame.addView(mainScreen())
-                  listening = listeningScreen()
-                  permissions = permissionScreen()
-                  frame.addView(listening)
-                  frame.addView(permissions)
-                  frame.fitsSystemWindows = true
-                  frame.setBackgroundColor(skin.bgTop)
-                  setContentView(frame)
-                  if (!skin.dark) {
-                      val bits = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                          WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                      window.insetsController?.setSystemBarsAppearance(bits, bits)
+              static List<String> keys(String text) {
+                  List<String> out = new ArrayList<>();
+                  for (String raw : latin(text.toLowerCase(Locale.ROOT)).replaceAll("[^a-z0-9]+", " ").trim().split(" ")) {
+                      if (raw.isEmpty() || raw.equals("ji")) continue;
+                      String w = raw.length() > 4 && raw.endsWith("ji") ? raw.substring(0, raw.length() - 2) : raw;
+                      if (FAMILY.containsKey(w)) w = FAMILY.get(w);
+                      w = w.replace("ee", "i").replace("oo", "u").replace("w", "v").replace("ph", "f")
+                              .replace("sh", "s").replace("z", "j").replaceAll("(.)\\1+", "$1");
+                      if (w.length() > 3 && w.endsWith("a")) w = w.substring(0, w.length() - 1);
+                      out.add(w);
                   }
-                  if (missing()) permissions.visibility = View.VISIBLE
+                  return out;
               }
 
-              private fun background() = GradientDrawable(
-                  GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(skin.bgTop, skin.bgBottom)
-              )
-
-              private fun column() = LinearLayout(this).apply {
-                  orientation = LinearLayout.VERTICAL
-                  setPadding(dp(28), dp(12), dp(28), dp(24))
-              }
-
-              private fun icon(value: String, action: () -> Unit) = label(value, 24f, skin.text).apply {
-                  setPadding(dp(8), dp(4), dp(8), dp(4))
-                  setOnClickListener { action() }
-              }
-
-              private fun mainScreen(): View {
-                  val box = column()
-                  val bar = LinearLayout(this)
-                  bar.addView(icon(if (skin.dark) "\u2600" else "\u263E") {
-                      prefs().edit().putBoolean("dark", !skin.dark).apply()
-                      recreate()
-                  })
-                  bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                  bar.addView(icon("\u2699") {
-                      showPermissions()
-                  })
-                  box.add(bar)
-
-                  orb = OrbView(this, skin)
-                  box.add(orb, dp(170), dp(170))
-                  box.add(label("Leo", 36f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 8)
-                  box.add(label(if (skin.dark) "Your AI Voice Assistant" else "Voice Assistant", 15f, skin.muted)
-                      .apply { gravity = Gravity.CENTER })
-
-                  stateText = label("", 14f, skin.text).apply {
-                      gravity = Gravity.CENTER
-                      background = shape(skin.card, 20, skin.line)
-                      setPadding(dp(16), dp(8), dp(16), dp(8))
+              private static int distance(String a, String b) {
+                  int[] row = new int[b.length() + 1];
+                  for (int j = 0; j <= b.length(); j++) row[j] = j;
+                  for (int i = 1; i <= a.length(); i++) {
+                      int[] next = new int[b.length() + 1];
+                      next[0] = i;
+                      for (int j = 1; j <= b.length(); j++)
+                          next[j] = Math.min(Math.min(row[j] + 1, next[j - 1] + 1),
+                                  row[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+                      row = next;
                   }
-                  box.add(stateText, LinearLayout.LayoutParams.WRAP_CONTENT, top = 14)
-
-                  startText = if (skin.dark) pill("", skin.card, skin.text, skin.line) { toggle() }
-                  else pill("", skin.red, -1) { toggle() }
-                  box.add(startText, height = dp(58), top = 18)
-
-                  if (skin.dark) {
-                      box.add(pill("\uD83C\uDFA4  Talk Now", skin.red, -1) { talk() }, height = dp(58), top = 12)
-                  } else {
-                      val mic = pill("\uD83C\uDFA4", skin.card, skin.text, skin.line) { talk() }
-                      box.add(mic, dp(76), dp(76), top = 16)
-                      box.add(label("Talk Now", 15f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 6)
-                  }
-
-                  exchange = label("", 14f, skin.text).apply {
-                      background = shape(skin.card, 18, skin.line)
-                      setPadding(dp(16), dp(12), dp(16), dp(12))
-                  }
-                  box.add(exchange, top = 18)
-
-                  val card = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      background = shape(skin.card, 20, skin.line)
-                      setPadding(dp(16), dp(14), dp(16), dp(14))
-                  }
-                  val head = LinearLayout(this)
-                  head.addView(label("Recent Commands", 16f, skin.text, true), LinearLayout.LayoutParams(0, -2, 1f))
-                  head.addView(label("See all \u2192", 14f, skin.muted).apply { setOnClickListener { seeAll() } })
-                  card.add(head)
-                  recent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  card.add(recent)
-                  box.add(card, top = 14)
-
-                  return ScrollView(this).apply {
-                      isFillViewport = true
-                      background = background()
-                      addView(box)
-                  }
+                  return row[b.length()];
               }
 
-              private fun listeningScreen(): View {
-                  val box = column()
-                  box.background = background()
-                  box.isClickable = true
-                  box.visibility = View.GONE
-                  box.add(icon("\u2715") {
-                      hideListening = true
-                      box.visibility = View.GONE
-                  }, LinearLayout.LayoutParams.WRAP_CONTENT)
-                  (box.getChildAt(0).layoutParams as LinearLayout.LayoutParams).gravity = Gravity.START
-                  bigOrb = OrbView(this, skin)
-                  box.add(bigOrb, dp(240), dp(240), top = 60)
-                  liveTitle = label("Listening...", 26f, skin.text, true).apply { gravity = Gravity.CENTER }
-                  box.add(liveTitle, top = 24)
-                  liveText = label("", 17f, skin.text).apply {
-                      background = shape(skin.card, 18, skin.line)
-                      setPadding(dp(18), dp(16), dp(18), dp(16))
-                  }
-                  box.add(liveText, top = 32)
-                  return box
+              private static String bones(String w) {
+                  return w.substring(0, 1) + w.substring(1).replaceAll("[aeiouyh]", "");
               }
 
-              private fun permissionScreen(): View {
-                  val box = column()
-                  box.background = background()
-                  box.isClickable = true
-                  box.add(label("\uD83D\uDEE1", 52f, skin.red).apply { gravity = Gravity.CENTER }, top = 40)
-                  box.add(label("Permissions Required", 24f, skin.text, true).apply { gravity = Gravity.CENTER }, top = 8)
-                  box.add(label("Leo needs access to:", 15f, skin.muted).apply { gravity = Gravity.CENTER }, top = 4)
-                  permissionRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  box.add(permissionRows, top = 20)
-                  box.add(pill("Grant Permissions", skin.red, -1) { grant() }, height = dp(56), top = 24)
-                  box.add(label("Close", 15f, skin.muted).apply {
-                      gravity = Gravity.CENTER
-                      setPadding(0, dp(14), 0, dp(14))
-                      setOnClickListener { permissions.visibility = View.GONE }
-                  }, top = 4)
-                  return ScrollView(this).apply {
-                      isFillViewport = true
-                      visibility = View.GONE
-                      addView(box)
-                  }
-              }
-
-              private fun has(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
-              private fun needed() = listOf(
-                  "Microphone" to has(Manifest.permission.RECORD_AUDIO),
-                  "Contacts" to has(Manifest.permission.READ_CONTACTS),
-                  "Phone" to has(Manifest.permission.CALL_PHONE),
-                  "Open Apps" to Settings.canDrawOverlays(this),
-                  "Auto Send" to LeoAccess.running
-              )
-
-              private fun missing() = needed().any { !it.second }
-
-              private fun showPermissions() {
-                  fillPermissions()
-                  permissions.visibility = View.VISIBLE
-              }
-
-              private fun fillPermissions() {
-                  permissionRows.removeAllViews()
-                  needed().forEach { (name, ok) ->
-                      val row = label("$name    ${if (ok) "\u2713" else "\u203A"}", 17f, if (ok) skin.muted else skin.text)
-                      row.background = shape(skin.card, 16, skin.line)
-                      row.setPadding(dp(18), dp(14), dp(18), dp(14))
-                      row.setOnClickListener { grant() }
-                      permissionRows.add(row, top = 8)
-                  }
-              }
-
-              private fun grant() {
-                  val ask = arrayOf(
-                      Manifest.permission.RECORD_AUDIO,
-                      Manifest.permission.READ_CONTACTS,
-                      Manifest.permission.CALL_PHONE
-                  )
-                  if (ask.any { !has(it) }) {
-                      val all = if (android.os.Build.VERSION.SDK_INT >= 33) ask + "android.permission.POST_NOTIFICATIONS" else ask
-                      requestPermissions(all, 1)
-                  } else openOverlaySettings()
-              }
-
-              private fun openOverlaySettings() {
-                  if (!Settings.canDrawOverlays(this)) {
-                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                  } else if (!LeoAccess.running) {
-                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                  }
-              }
-
-              override fun onRequestPermissionsResult(requestCode: Int, names: Array<out String>, results: IntArray) {
-                  fillPermissions()
-                  if (has(Manifest.permission.RECORD_AUDIO)) openOverlaySettings()
-              }
-
-              private fun toggle() {
-                  val service = Intent(this, LeoService::class.java)
-                  if (LeoService.state != LeoState.STOPPED) stopService(service)
-                  else if (has(Manifest.permission.RECORD_AUDIO)) startForegroundService(service)
-                  else showPermissions()
-              }
-
-              private fun talk() {
-                  hideListening = false
-                  if (has(Manifest.permission.RECORD_AUDIO)) {
-                      startForegroundService(Intent(this, LeoService::class.java).setAction("talk"))
-                  } else showPermissions()
-              }
-
-              private fun history() = prefs().getString("history", "").orEmpty()
-
-              private fun iconFor(command: String) = when (command.substringBefore(" ")) {
-                  "open", "launch" -> "\u25B6"
-                  "play", "pause", "stop" -> "\u266B"
-                  "call" -> "\u260E"
-                  "search", "google" -> "\uD83D\uDD0D"
-                  else -> "\u2022"
-              }
-
-              private fun seeAll() {
-                  val items = history().lines().filter { it.isNotBlank() }
-                  AlertDialog.Builder(
-                      this,
-                      if (skin.dark) android.R.style.Theme_Material_Dialog_Alert
-                      else android.R.style.Theme_Material_Light_Dialog_Alert
-                  )
-                      .setTitle("Recent Commands")
-                      .setItems(items.map { "${iconFor(it)}  $it" }.toTypedArray(), null)
-                      .setPositiveButton("Close", null)
-                      .setNegativeButton("Clear") { _, _ -> prefs().edit().remove("history").apply() }
-                      .show()
-              }
-
-              private fun update() {
-                  val state = LeoService.state
-                  val busy = state == LeoState.LISTENING || state == LeoState.SPEAKING
-                  val name = when (state) {
-                      LeoState.STOPPED -> "Stopped"
-                      LeoState.LOADING -> "Starting..."
-                      LeoState.WAITING -> "Say \"Hey Leo\""
-                      LeoState.LISTENING -> "Listening..."
-                      LeoState.SPEAKING -> "Speaking..."
-                  }
-                  val dot = if (state == LeoState.STOPPED) "\uD83D\uDD34" else "\uD83D\uDFE2"
-                  stateText.text = "$dot  $name"
-                  startText.text = if (state == LeoState.STOPPED) "\u25B6  Start Leo" else "\u25A0  Stop Leo"
-                  if (orb.active != busy) orb.active = busy
-                  if (bigOrb.active != busy) bigOrb.active = busy
-
-                  val words = buildString {
-                      if (LeoService.heard.isNotEmpty()) append("You said: \"${LeoService.heard}\"")
-                      if (LeoService.reply.isNotEmpty()) append("\nLeo replied: \"${LeoService.reply}\"")
-                  }.trim()
-                  exchange.text = words
-                  exchange.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
-                  liveText.text = words.ifEmpty { "Try: open YouTube, call Mom, search React hooks" }
-                  liveTitle.text = name
-                  if (!busy) hideListening = false
-                  listening.visibility = if (busy && !hideListening) View.VISIBLE else View.GONE
-
-                  val saved = history()
-                  if (saved != shownHistory) {
-                      shownHistory = saved
-                      recent.removeAllViews()
-                      val items = saved.lines().filter { it.isNotBlank() }.take(3)
-                      if (items.isEmpty()) recent.add(label("Nothing yet", 14f, skin.muted), top = 10)
-                      items.forEach { recent.add(label("${iconFor(it)}   $it", 15f, skin.text), top = 10) }
-                  }
-              }
-
-              override fun onResume() {
-                  super.onResume()
-                  fillPermissions()
-                  handler.post(refresh)
-              }
-
-              override fun onPause() {
-                  handler.removeCallbacks(refresh)
-                  super.onPause()
-              }
-          }
-          END
-      - name: LeoService.kt
-        run: |
-          mkdir -p app/src/main/java/com/anurag/leo
-          cat > app/src/main/java/com/anurag/leo/LeoService.kt <<'END'
-          package com.anurag.leo
-
-          import android.Manifest
-          import android.app.KeyguardManager
-          import android.app.Notification
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.PendingIntent
-          import android.app.SearchManager
-          import android.app.Service
-          import android.content.Intent
-          import android.content.pm.PackageManager
-          import android.content.pm.ServiceInfo
-          import android.media.AudioManager
-          import android.media.ToneGenerator
-          import android.net.Uri
-          import android.os.Bundle
-          import android.os.Handler
-          import android.os.IBinder
-          import android.os.Looper
-          import android.provider.ContactsContract
-          import android.provider.MediaStore
-          import android.provider.Settings
-          import android.speech.RecognizerIntent
-          import android.speech.SpeechRecognizer
-          import android.speech.tts.TextToSpeech
-          import android.speech.tts.UtteranceProgressListener
-          import android.view.KeyEvent
-          import org.json.JSONObject
-          import org.vosk.Model
-          import org.vosk.Recognizer
-          import org.vosk.android.RecognitionListener
-          import org.vosk.android.SpeechService
-          import org.vosk.android.StorageService
-
-          // Vosk listens offline for "hey leo", then Android speech recognition hears the command.
-          enum class LeoState { STOPPED, LOADING, WAITING, LISTENING, SPEAKING }
-
-          class LeoService : Service(), RecognitionListener {
-              companion object {
-                  @Volatile var state = LeoState.STOPPED
-                  @Volatile var heard = ""
-                  @Volatile var reply = ""
-              }
-
-              private val handler = Handler(Looper.getMainLooper())
-              private var model: Model? = null
-              private var recognizer: Recognizer? = null
-              private var wakeMic: SpeechService? = null
-              private var command: SpeechRecognizer? = null
-              private var tts: TextToSpeech? = null
-              private var ttsReady = false
-              private var started = false
-              private var destroyed = false
-              private var busy = false
-              private var speaking = false
-              private var talkAsked = false
-
-              override fun onBind(intent: Intent?): IBinder? = null
-
-              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-                  if (started) {
-                      if (intent?.action == "talk") { talkAsked = model == null; wakeUp() }
-                      return START_NOT_STICKY
-                  }
-                  started = true
-                  talkAsked = intent?.action == "talk"
-                  heard = ""
-                  reply = ""
-                  getSystemService(NotificationManager::class.java).createNotificationChannel(
-                      NotificationChannel("leo", "Leo", NotificationManager.IMPORTANCE_LOW)
-                  )
-                  val talk = PendingIntent.getService(
-                      this, 0, Intent(this, LeoService::class.java).setAction("talk"), PendingIntent.FLAG_IMMUTABLE
-                  )
-                  val note = Notification.Builder(this, "leo")
-                      .setContentTitle("Leo is listening")
-                      .setContentText("Say Hey Leo, or tap to talk")
-                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                      .setContentIntent(talk)
-                      .build()
-                  startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-
-                  state = LeoState.LOADING
-                  tts = TextToSpeech(this) { result ->
-                      ttsReady = result == TextToSpeech.SUCCESS
-                      tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                          override fun onStart(utteranceId: String?) {}
-                          override fun onDone(utteranceId: String?) { handler.post { finishSpeaking() } }
-                          @Deprecated("Deprecated in Java")
-                          override fun onError(utteranceId: String?) { handler.post { finishSpeaking() } }
-                      })
-                  }
-                  StorageService.unpack(this, "model-wake", "model", { loaded: Model ->
-                      if (!destroyed) {
-                          model = loaded
-                          listenForWake()
-                          if (talkAsked) { talkAsked = false; wakeUp() }
-                      }
-                  }, { e -> reply = "Model error: ${e.message}" })
-                  return START_NOT_STICKY
-              }
-
-              private fun listenForWake() {
-                  val m = model ?: return
-                  if (destroyed || wakeMic != null) return
-                  busy = false
-                  // leave the mic alone during a phone or WhatsApp call
-                  if (getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) {
-                      state = LeoState.WAITING
-                      handler.postDelayed({ listenForWake() }, 3000)
-                      return
-                  }
-                  try {
-                      val r = Recognizer(m, 16000.0f, "[\"hey leo\", \"[unk]\"]")
-                      recognizer = r
-                      wakeMic = SpeechService(r, 16000.0f).also { it.startListening(this) }
-                      state = LeoState.WAITING
-                  } catch (e: Exception) {
-                      reply = "Microphone error: ${e.message}"
-                  }
-              }
-
-              private fun stopWake() {
-                  wakeMic?.stop()
-                  wakeMic?.shutdown()
-                  wakeMic = null
-                  recognizer?.close()
-                  recognizer = null
-              }
-
-              private fun check(json: String?, field: String) {
-                  if (!busy && json != null && JSONObject(json).optString(field).contains("hey leo")) wakeUp()
-              }
-
-              private fun wakeUp() {
-                  if (busy || model == null) return
-                  busy = true
-                  state = LeoState.LISTENING
-                  heard = ""
-                  reply = ""
-                  handler.post {
-                      stopWake()
-                      if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                          reply = "Speech recognition is not available. Enable the Google app."
-                          listenForWake()
-                          return@post
-                      }
-                      val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
-                      tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
-                      handler.postDelayed({
-                          tone.release()
-                          listenForCommand()
-                      }, 250)
-                  }
-              }
-
-              private fun listenForCommand() {
-                  if (destroyed) return
-                  state = LeoState.LISTENING
-                  val r = SpeechRecognizer.createSpeechRecognizer(this)
-                  command = r
-                  r.setRecognitionListener(object : android.speech.RecognitionListener {
-                      override fun onResults(results: Bundle?) {
-                          val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                          closeCommand()
-                          handle(options)
-                          if (!speaking) resumeWake()
-                      }
-                      override fun onError(error: Int) {
-                          closeCommand()
-                          reply = "I did not catch that (code $error)"
-                          pending = emptyList()
-                          pendingAction = null
-                          ask = null
-                          resumeWake()
-                      }
-                      override fun onReadyForSpeech(params: Bundle?) {}
-                      override fun onBeginningOfSpeech() {}
-                      override fun onRmsChanged(rmsdB: Float) {}
-                      override fun onBufferReceived(buffer: ByteArray?) {}
-                      override fun onEndOfSpeech() {}
-                      override fun onPartialResults(partialResults: Bundle?) {}
-                      override fun onEvent(eventType: Int, params: Bundle?) {}
-                  })
-                  r.startListening(
-                      Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                          .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                  )
-              }
-
-              private fun closeCommand() {
-                  command?.destroy()
-                  command = null
-              }
-
-              private fun resumeWake() {
-                  handler.postDelayed({ listenForWake() }, 500)
-              }
-
-              private fun say(text: String) {
-                  reply = text
-                  if (!ttsReady) return
-                  speaking = true
-                  state = LeoState.SPEAKING
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "leo")
-              }
-
-              private fun finishSpeaking() {
-                  speaking = false
-                  if (pendingAction != null || ask != null) {
-                      handler.postDelayed({ listenForCommand() }, 300)
-                  } else resumeWake()
-              }
-
-              private var ask: ((List<String>) -> Unit)? = null
-
-              private fun message(who: String, text: String) {
-                  if (!allowed(Manifest.permission.READ_CONTACTS)) return say("Please allow contacts in Leo.")
-                  if (!canLaunch()) return
-                  withContact(who, "vnd.android.cursor.item/vnd.com.whatsapp.profile") { _, id, name ->
-                      val number = id.substringBefore("@")
-                      if (text.isNotBlank()) confirm(number, name, text)
-                      else {
-                          ask = { said -> confirm(number, name, said.firstOrNull().orEmpty()) }
-                          say("What should I say to $name?")
-                      }
-                  }
-              }
-
-              private fun confirm(number: String, name: String, text: String) {
-                  if (text.isBlank()) return say("Cancelled.")
-                  ask = { said ->
-                      val words = said.firstOrNull().orEmpty().lowercase().split(" ")
-                      if (words.any { it in listOf("yes", "haan", "han", "ha", "send", "ok", "okay") } &&
-                          words.none { it in listOf("no", "not", "nahi", "don't", "cancel", "mat") }
-                      ) send(number, name, text) else say("Cancelled.")
-                  }
-                  say("Send $text to $name? Say yes or no.")
-              }
-
-              private fun send(number: String, name: String, text: String) {
-                  if (!canLaunch()) return
-                  val url = Uri.parse("https://wa.me/$number?text=" + Uri.encode(text))
-                  if (LeoAccess.running) LeoAccess.sendNext(text)
-                  try {
-                      startActivity(
-                          Intent(Intent.ACTION_VIEW, url).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      )
-                      reply = if (LeoAccess.running) "Sending to $name" else "Tap send for $name"
-                  } catch (e: Exception) {
-                      say("WhatsApp is not available.")
-                  }
-              }
-
-              private fun handle(options: List<String>) {
-                  ask?.let { next ->
-                      ask = null
-                      next(options)
-                      return
-                  }
-                  if (pendingAction != null) return answer(options)
-                  val verbs = listOf("open", "launch", "play", "pause", "stop", "call", "search", "google", "close", "go",
-                      "video", "whatsapp", "make", "save", "set", "forget", "message", "msg", "send")
-                  val all = options.map {
-                      it.lowercase().replace("what's app", "whatsapp").replace("whats app", "whatsapp")
-                          .removePrefix("hey leo").removePrefix("leo").trim()
-                          .replace(Regex("^(.+?) ko (?:call|phone) (?:karo|kro|lagao|kar do|laga do)$"), "call $1")
-                          .replace(Regex("^(.+?) ko (?:message|msg) (?:karo|kro|bhejo|bhej do|kar do)$"), "message $1")
-                  }
-                  val text = all.firstOrNull { it.substringBefore(" ") in verbs } ?: all.firstOrNull() ?: return
-                  heard = text
-                  remember(text)
-                  Regex("^(?:save|set) (.+?) as (.+)$").find(text)?.let {
-                      val (nick, contact) = it.destructured
-                      favourites().edit().putString(favouriteKey(nick), contact).apply()
-                      return say("Saved. $nick means $contact.")
-                  }
-                  if (text.startsWith("forget ")) {
-                      favourites().edit().remove(favouriteKey(text.removePrefix("forget "))).apply()
-                      return say("Forgotten.")
-                  }
-                  Regex("^(?:send )?(?:a )?(?:whatsapp )?(?:message|msg) (?:to )?(.+?)(?: (?:that|saying) (.+))?$")
-                      .find(text)?.let { return message(it.groupValues[1], it.groupValues[2]) }
-                  val words = text.split(" ")
-                  if ("call" in words && ("whatsapp" in words || "video" in words)) return whatsAppCall(text)
-                  if (inApp(text)) return
-                  val first = text.substringBefore(" ")
-                  val rest = text.substringAfter(" ", "")
-                  when {
-                      text == "stop listening" -> { destroyed = true; stopSelf() }
-                      text == "pause" || text == "stop" || text == "stop music" || text == "pause music" -> pauseMusic()
-                      first == "open" || first == "launch" -> openApp(rest)
-                      first == "play" -> play(if (rest == "music" || rest == "some music") "" else rest)
-                      first == "call" -> call(rest)
-                      text.startsWith("make a call to ") -> call(text.removePrefix("make a call to "))
-                      first == "search" || first == "google" ->
-                          search(rest.removePrefix("on google ").removePrefix("google ").removePrefix("for ").removeSuffix(" on google"))
-                      first == "close" || text == "go home" -> goHome()
-                      else -> say("I heard $text. I can open, play, call, search and close.")
-                  }
-              }
-
-              private fun remember(command: String) {
-                  val prefs = getSharedPreferences("leo", MODE_PRIVATE)
-                  val old = prefs.getString("history", "").orEmpty().lines().filter { it.isNotBlank() }
-                  prefs.edit().putString("history", (listOf(command) + old).take(30).joinToString("\n")).apply()
-              }
-
-              private fun allowed(permission: String) =
-                  checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
-
-              // Contact matching: Hindi script, emojis, family words and near spellings
-              private class Person(val id: Long, val name: String, val data: String)
-              private var pending: List<Person> = emptyList()
-              private var pendingKey = ""
-              private fun favourites() = getSharedPreferences("favourites", MODE_PRIVATE)
-              private fun favouriteKey(who: String) = keys(who).joinToString(" ")
-              private var pendingAction: ((Long, String, String) -> Unit)? = null
-
-              private val toLatin by lazy { android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII") }
-
-              private val family = listOf(
-                  "papa pappa pita dad daddy father bapu",
-                  "mummy mumma mammi mom mother maa ma mata amma",
-                  "bhai bhaiya bhaiyya brother bro",
-                  "didi sister sis behen bahan"
-              ).flatMap { line -> line.split(" ").map { it to line.substringBefore(" ") } }.toMap()
-
-              private fun keys(text: String): List<String> =
-                  toLatin.transliterate(text).lowercase().replace(Regex("[^a-z0-9]+"), " ").split(" ")
-                      .filter { it.isNotEmpty() && it != "ji" }
-                      .map { raw ->
-                          var w = if (raw.length > 4 && raw.endsWith("ji")) raw.dropLast(2) else raw
-                          w = family[w] ?: w
-                          w = w.replace("ee", "i").replace("oo", "u").replace("w", "v").replace("ph", "f")
-                              .replace("sh", "s").replace(Regex("(.)\\1+"), "$1")
-                          if (w.length > 3 && w.endsWith("a")) w.dropLast(1) else w
-                      }
-
-              private fun distance(a: String, b: String): Int {
-                  var row = IntArray(b.length + 1) { it }
-                  for (i in 1..a.length) {
-                      val next = IntArray(b.length + 1)
-                      next[0] = i
-                      for (j in 1..b.length) next[j] = minOf(
-                          row[j] + 1, next[j - 1] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
-                      )
-                      row = next
-                  }
-                  return row[b.length]
-              }
-
-              private fun close(a: String, b: String): Boolean {
-                  fun bones(w: String) = w.take(1) + w.drop(1).filter { it !in "aeiouyh" }
-                  return (a.length >= 4 && distance(a, b) <= 1) || (a.length >= 3 && bones(a) == bones(b))
+              private static boolean near(String a, String b) {
+                  return (a.length() >= 4 && distance(a, b) <= 1) || (a.length() >= 3 && bones(a).equals(bones(b)));
               }
 
               // 3 = same name, 2 = all words present, 1 = sounds similar, 0 = no
-              private fun score(wanted: List<String>, name: List<String>) = when {
-                  wanted == name -> 3
-                  wanted.all { it in name } -> 2
-                  wanted.all { w -> name.any { close(w, it) } } -> 1
-                  else -> 0
-              }
-
-              // Remove emojis so Leo does not read "red heart" aloud
-              private fun clean(name: String) =
-                  name.replace(Regex("[\\p{So}\\p{Sk}\\uFE0F\\u200D]"), "").trim().ifEmpty { name }
-
-              private fun withContact(who: String, mime: String, action: (Long, String, String) -> Unit) {
-                  val wanted = keys(who)
-                  if (wanted.isEmpty()) return say("Who should I call?")
-                  val found = mutableListOf<Pair<Int, Person>>()
-                  contentResolver.query(
-                      ContactsContract.Data.CONTENT_URI, arrayOf("_id", "display_name", "data1"),
-                      "mimetype = ?", arrayOf(mime), "is_super_primary DESC"
-                  )?.use { c ->
-                      while (c.moveToNext()) {
-                          val name = c.getString(1) ?: continue
-                          val data = c.getString(2) ?: continue
-                          val saved = favourites().getString(wanted.joinToString(" "), null)
-                          val points = if (saved != null && keys(saved) == keys(name)) 4 else score(wanted, keys(name))
-                          if (points > 0) found.add(points to Person(c.getLong(0), name, data))
-                      }
+              static int score(List<String> wanted, List<String> name) {
+                  if (wanted.isEmpty() || name.isEmpty()) return 0;
+                  if (wanted.equals(name)) return 3;
+                  if (name.containsAll(wanted)) return 2;
+                  for (String w : wanted) {
+                      boolean found = false;
+                      for (String n : name) if (near(w, n)) found = true;
+                      if (!found) return 0;
                   }
-                  val best = found.maxOfOrNull { it.first } ?: return say("I could not find $who.")
-                  val people = found.filter { it.first == best }.map { it.second }
-                      .distinctBy { keys(it.name) }.take(3)
-                  if (best >= 2 && people.size == 1) {
-                      return action(people[0].id, people[0].data, clean(people[0].name))
-                  }
-                  pending = people
-                  pendingKey = wanted.joinToString(" ")
-                  pendingAction = action
-                  if (people.size == 1) say("Did you mean ${clean(people[0].name)}? Say yes or no.")
-                  else say("Which one? " + people.mapIndexed { i, p -> "${i + 1}, ${clean(p.name)}" }
-                      .joinToString(". ") + ". Say the number.")
-              }
-
-              private fun answer(options: List<String>) {
-                  val people = pending
-                  val action = pendingAction ?: return
-                  pending = emptyList()
-                  pendingAction = null
-                  val said = options.flatMap { it.lowercase().split(" ") }
-                  if (said.any { it in listOf("no", "nahi", "cancel", "stop") }) return say("Cancelled.")
-                  val numbers = listOf("1 one first pehla ek", "2 two second dusra do", "3 three third teesra teen")
-                  val first = options.firstOrNull().orEmpty().lowercase().split(" ")
-                  var index = numbers.indexOfFirst { line -> first.any { it in line.split(" ") } }
-                  if (index < 0 && people.size == 1 && said.any { it in listOf("yes", "haan", "han", "ha", "ok", "okay") })
-                      index = 0
-                  val pick = people.getOrNull(index) ?: return say("Cancelled. Please try again.")
-                  favourites().edit().putString(pendingKey, pick.name).apply()
-                  if (canLaunch()) action(pick.id, pick.data, clean(pick.name))
-              }
-
-              private fun call(said: String) {
-                  val who = said.trim().replace(Regex("^((to|my) )+"), "")
-                      .removeSuffix(" please").removeSuffix(" ko").trim()
-                  if (who.isBlank()) return say("Who should I call?")
-                  if (!allowed(Manifest.permission.CALL_PHONE) || !allowed(Manifest.permission.READ_CONTACTS))
-                      return say("Please allow contacts and phone in Leo.")
-                  if (!canLaunch()) return
-                  val digits = who.filter { it.isDigit() || it == '+' }
-                  if (digits.length >= 3 && who.all { it.isDigit() || it in " +-" }) return dial(digits, who)
-                  withContact(who, "vnd.android.cursor.item/phone_v2") { _, number, name -> dial(number, name) }
-              }
-
-              private fun dial(number: String, name: String) {
-                  reply = "Calling $name"
-                  try {
-                      startActivity(
-                          Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
-                              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      )
-                  } catch (e: Exception) {
-                      say("Call failed: ${e.message}")
-                  }
-              }
-
-              private fun whatsAppCall(text: String) {
-                  val video = "video" in text.split(" ")
-                  val filler = Regex("\\b(go|open|launch|and|then|make|a|an|on|in|to|my|please|whatsapp|video|voice|call|phone|ko|karo|lagao)\\b")
-                  val who = text.replace(filler, " ").replace(Regex("\\s+"), " ").trim()
-                  if (who.isBlank()) return say("Who should I call?")
-                  if (!allowed(Manifest.permission.READ_CONTACTS)) return say("Please allow contacts in Leo.")
-                  if (!canLaunch()) return
-                  val kind = if (video) "video" else "voip"
-                  val mime = "vnd.android.cursor.item/vnd.com.whatsapp.$kind.call"
-                  withContact(who, mime) { id, _, name ->
-                      val uri = Uri.parse("content://com.android.contacts/data/$id")
-                      try {
-                          startActivity(
-                              Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-                                  .setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          )
-                          reply = "WhatsApp calling $name"
-                      } catch (e: Exception) {
-                          say("WhatsApp call failed.")
-                      }
-                  }
-              }
-
-              private fun inApp(text: String): Boolean {
-                  val a = Regex("^(?:open|launch|go on|go to) (.+?) and search (?:for )?(.+)$").find(text)
-                  val b = Regex("^(?:search|play) (?:for )?(.+) (?:on|in) (youtube|play store|maps|spotify|amazon|google)$").find(text)
-                  val (app, q) = when {
-                      a != null -> a.groupValues[1] to a.groupValues[2]
-                      b != null -> b.groupValues[2] to b.groupValues[1]
-                      else -> return false
-                  }
-                  if (!canLaunch()) return true
-                  val e = Uri.encode(q)
-                  val (url, pkg) = when (app.replace(" ", "")) {
-                      "youtube" -> "https://www.youtube.com/results?search_query=$e" to "com.google.android.youtube"
-                      "playstore" -> "market://search?q=$e" to "com.android.vending"
-                      "maps", "googlemaps" -> "geo:0,0?q=$e" to "com.google.android.apps.maps"
-                      "spotify" -> "spotify:search:$e" to "com.spotify.music"
-                      "amazon" -> "https://www.amazon.in/s?k=$e" to "in.amazon.mShop.android.shopping"
-                      "google", "chrome" -> "https://www.google.com/search?q=$e" to "com.android.chrome"
-                      else -> { say("I cannot search inside $app yet."); return true }
-                  }
-                  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  try {
-                      startActivity(Intent(intent).setPackage(pkg))
-                      say("Searching $q")
-                  } catch (ex: Exception) {
-                      try { startActivity(intent); say("Searching $q") }
-                      catch (ex2: Exception) { say("$app is not available.") }
-                  }
-                  return true
-              }
-
-              private fun search(query: String) {
-                  if (query.isBlank()) return say("What should I search?")
-                  if (!canLaunch()) return
-                  val url = Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))
-                  startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                  say("Searching $query")
-              }
-
-              private fun goHome() {
-                  if (!Settings.canDrawOverlays(this)) return say("Please allow opening apps in Leo.")
-                  startActivity(
-                      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  )
-                  reply = "Going home"
-              }
-
-              private fun canLaunch(): Boolean {
-                  if (!Settings.canDrawOverlays(this)) {
-                      say("Please allow opening apps in Leo.")
-                      return false
-                  }
-                  if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
-                      say("Please unlock your phone first.")
-                      return false
-                  }
-                  return true
-              }
-
-              private fun openApp(name: String) {
-                  fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-                  val wanted = squash(name)
-                  if (wanted.isEmpty()) return say("Which app?")
-                  if (!canLaunch()) return
-                  val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                  val apps = packageManager.queryIntentActivities(main, 0)
-                      .map { squash(it.loadLabel(packageManager).toString()) to it.activityInfo.packageName }
-                  val found = apps.firstOrNull { it.first == wanted }
-                      ?: apps.firstOrNull { it.first.startsWith(wanted) }
-                      ?: apps.firstOrNull { it.first.contains(wanted) }
-                  val launch = found?.let { packageManager.getLaunchIntentForPackage(it.second) }
-                  if (launch == null) return say("I could not find $name")
-                  startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                  say("Opening $name")
-              }
-
-              private fun play(query: String) {
-                  if (!canLaunch()) return
-                  val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-                      .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-                      .putExtra(SearchManager.QUERY, query)
-                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  try {
-                      startActivity(intent)
-                      reply = "Playing ${query.ifEmpty { "music" }}"
-                  } catch (e: Exception) {
-                      say("No music app can handle that.")
-                  }
-              }
-
-              private fun pauseMusic() {
-                  val audio = getSystemService(AudioManager::class.java)
-                  audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
-                  audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
-                  reply = "Paused"
-              }
-
-              override fun onPartialResult(hypothesis: String?) { check(hypothesis, "partial") }
-              override fun onResult(hypothesis: String?) { check(hypothesis, "text") }
-              override fun onFinalResult(hypothesis: String?) {}
-              override fun onTimeout() {}
-              override fun onError(exception: Exception?) {
-                  reply = "Listening error: ${exception?.message}. Stop and start again."
-              }
-
-              override fun onDestroy() {
-                  destroyed = true
-                  handler.removeCallbacksAndMessages(null)
-                  stopWake()
-                  closeCommand()
-                  tts?.shutdown()
-                  state = LeoState.STOPPED
-                  super.onDestroy()
+                  return 1;
               }
           }
           END
-      - name: LeoAccess.kt
+      - name: MainActivity.java
         run: |
-          mkdir -p app/src/main/java/com/anurag/leo
-          cat > app/src/main/java/com/anurag/leo/LeoAccess.kt <<'END'
-          package com.anurag.leo
+          cat > app/src/main/java/com/anurag/leo/lite/MainActivity.java <<'END'
+          package com.anurag.leo.lite;
 
-          import android.accessibilityservice.AccessibilityService
-          import android.content.Intent
-          import android.os.SystemClock
-          import android.view.accessibility.AccessibilityEvent
-          import android.view.accessibility.AccessibilityNodeInfo
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.ContactsContract.CommonDataKinds.Phone;
+          import android.speech.RecognizerIntent;
+          import android.text.InputType;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
 
-          // Taps Send in WhatsApp, only for a message you just confirmed
-          class LeoAccess : AccessibilityService() {
-              companion object {
-                  @Volatile var running = false
-                  @Volatile private var message = ""
-                  @Volatile private var until = 0L
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
 
-                  fun sendNext(text: String) {
-                      message = text.trim()
-                      until = SystemClock.elapsedRealtime() + 10000
+          // Press a button, speak, done. Nothing runs in the background.
+          public class MainActivity extends Activity {
+              private static final int ANY = 0;   // the big button: Leo works out the task
+              private static final int RED = 0xFFC4202C, GREEN = 0xFF15803D, BLUE = 0xFF1D4ED8, GREY = 0xFF374151;
+
+              private int mode = ANY;
+              private boolean onHome = true;
+
+              private static final class Person {
+                  final String name, number;
+                  int points;
+                  Person(String name, String number) { this.name = name; this.number = number; }
+              }
+
+              @Override
+              protected void onCreate(Bundle saved) {
+                  super.onCreate(saved);
+                  if (saved != null) mode = saved.getInt("mode");
+                  home();
+                  if (!allowed(Manifest.permission.READ_CONTACTS) || !allowed(Manifest.permission.CALL_PHONE)) ask();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  out.putInt("mode", mode);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (onHome) super.onBackPressed();
+                  else home();
+              }
+
+              private boolean allowed(String permission) {
+                  return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+              }
+
+              private void ask() {
+                  requestPermissions(new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE}, 1);
+              }
+
+              // ---------- screens ----------
+
+              private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              private LinearLayout screen() {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(dp(18), dp(18), dp(18), dp(18));
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.setBackgroundColor(Color.BLACK);
+                  scroll.addView(box);
+                  setContentView(scroll);
+                  onHome = false;
+                  return box;
+              }
+
+              private void title(LinearLayout box, String value) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextSize(24);
+                  t.setTextColor(Color.WHITE);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(0, dp(8), 0, dp(16));
+                  box.addView(t);
+              }
+
+              private void button(LinearLayout box, String value, int color, int height, float size, View.OnClickListener action) {
+                  TextView b = new TextView(this);
+                  b.setText(value);
+                  b.setTextSize(size);
+                  b.setTextColor(Color.WHITE);
+                  b.setGravity(Gravity.CENTER);
+                  b.setPadding(dp(12), dp(10), dp(12), dp(10));
+                  GradientDrawable shape = new GradientDrawable();
+                  shape.setColor(color);
+                  shape.setCornerRadius(dp(22));
+                  b.setBackground(shape);
+                  b.setMinHeight(dp(height));
+                  b.setOnClickListener(action);
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.topMargin = dp(14);
+                  box.addView(b, p);
+              }
+
+              private void home() {
+                  LinearLayout box = screen();
+                  onHome = true;
+                  title(box, "Leo");
+                  button(box, "🎤\nदबाइए और बोलिए\nPress and speak", RED, 200, 26, v -> listen(ANY));
+                  button(box, "📞  कॉल / Call", GREEN, 84, 22, v -> listen(Match.CALL));
+                  button(box, "🎵  गाना / YouTube", RED, 84, 22, v -> listen(Match.SONG));
+                  button(box, "🔍  Google खोज", BLUE, 84, 22, v -> listen(Match.SEARCH));
+                  button(box, "👥  सभी नंबर / Contacts", GREY, 84, 22, v -> allContacts());
+              }
+
+              private void message(String text) {
+                  LinearLayout box = screen();
+                  title(box, text);
+                  button(box, "🎤  फिर से बोलिए / Again", RED, 100, 22, v -> listen(mode));
+                  button(box, "👥  सभी नंबर / Contacts", GREY, 84, 22, v -> allContacts());
+                  button(box, "⬅  वापस / Back", GREY, 84, 22, v -> home());
+              }
+
+              private void confirm(Person p) {
+                  LinearLayout box = screen();
+                  title(box, "क्या इनको कॉल करें?\nCall this person?\n\n" + p.name + "\n" + p.number);
+                  button(box, "✅  हाँ / Yes", GREEN, 130, 28, v -> call(p));
+                  button(box, "❌  नहीं / No", RED, 130, 28, v -> home());
+              }
+
+              private void choose(List<Person> people, String heading) {
+                  LinearLayout box = screen();
+                  title(box, heading);
+                  button(box, "⬅  वापस / Back", GREY, 60, 20, v -> home());
+                  for (Person p : people) button(box, p.name + "\n" + p.number, GREEN, 80, 22, v -> call(p));
+              }
+
+              // ---------- voice ----------
+
+              private void listen(int wanted) {
+                  mode = wanted;
+                  Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                          .putExtra(RecognizerIntent.EXTRA_PROMPT,
+                                  wanted == Match.CALL ? "नाम बोलिए / Say the name" : "बोलिए / Speak");
+                  try {
+                      startActivityForResult(intent, 1);
+                  } catch (Exception e) {
+                      type();
                   }
               }
 
-              override fun onServiceConnected() { running = true }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-                  if (SystemClock.elapsedRealtime() > until) return
-                  val root = rootInActiveWindow ?: return
-                  if (root.packageName?.toString() != "com.whatsapp") return
-                  val typed = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/entry")
-                      .firstOrNull()?.text?.toString()?.trim()
-                  if (typed != message) return
-                  val send = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send").firstOrNull() ?: return
-                  if (send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) until = 0
+              // used only if the phone has no voice typing
+              private void type() {
+                  LinearLayout box = screen();
+                  title(box, "आवाज़ उपलब्ध नहीं है। यहाँ लिखिए\nVoice is not available. Type here");
+                  EditText input = new EditText(this);
+                  input.setTextSize(24);
+                  input.setTextColor(Color.WHITE);
+                  input.setInputType(InputType.TYPE_CLASS_TEXT);
+                  box.addView(input);
+                  button(box, "OK", GREEN, 90, 26, v -> handle(input.getText().toString()));
+                  button(box, "⬅  वापस / Back", GREY, 70, 20, v -> home());
               }
 
-              override fun onInterrupt() {}
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (request != 1 || result != RESULT_OK || data == null) return;
+                  ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                  if (said != null && !said.isEmpty()) handle(said.get(0));
+              }
 
-              override fun onUnbind(intent: Intent?): Boolean {
-                  running = false
-                  return super.onUnbind(intent)
+              private void handle(String said) {
+                  if (said.trim().isEmpty()) return;
+                  Match.Task task = Match.understand(said);
+                  if (mode == Match.CALL) find(Match.name(said), said);
+                  else if (mode == Match.SONG) youtube(Match.song(said.toLowerCase()));
+                  else if (mode == Match.SEARCH) google(Match.query(said.toLowerCase()));
+                  else if (task.kind == Match.CALL) find(task.words, said);
+                  else if (task.kind == Match.SONG) youtube(task.words);
+                  else if (task.kind == Match.SEARCH) google(task.words);
+                  else unsure(said);
+              }
+
+              // Leo could not tell what to do, so it asks instead of guessing
+              private void unsure(String said) {
+                  LinearLayout box = screen();
+                  title(box, "\"" + said + "\"\n\nक्या करें? / What should I do?");
+                  button(box, "📞  कॉल / Call", GREEN, 90, 24, v -> find(said, said));
+                  button(box, "🎵  YouTube", RED, 90, 24, v -> youtube(said));
+                  button(box, "🔍  Google", BLUE, 90, 24, v -> google(said));
+                  button(box, "⬅  वापस / Back", GREY, 70, 20, v -> home());
+              }
+
+              // ---------- contacts and calls ----------
+
+              private List<Person> contacts() {
+                  List<Person> people = new ArrayList<>();
+                  Set<String> seen = new HashSet<>();
+                  try (Cursor c = getContentResolver().query(Phone.CONTENT_URI,
+                          new String[]{Phone.DISPLAY_NAME, Phone.NUMBER}, null, null,
+                          Phone.DISPLAY_NAME + " COLLATE NOCASE")) {
+                      while (c != null && c.moveToNext()) {
+                          String name = c.getString(0), number = c.getString(1);
+                          if (name == null || number == null) continue;
+                          String digits = number.replaceAll("\\D", "");
+                          if (digits.length() > 10) digits = digits.substring(digits.length() - 10);
+                          if (seen.add(name + "|" + digits)) people.add(new Person(name, number));
+                      }
+                  }
+                  return people;
+              }
+
+              private void allContacts() {
+                  if (!allowed(Manifest.permission.READ_CONTACTS)) { ask(); return; }
+                  choose(contacts(), "सभी नंबर / All contacts");
+              }
+
+              private void find(String who, String said) {
+                  if (!allowed(Manifest.permission.READ_CONTACTS)) { ask(); return; }
+                  String digits = who.replaceAll("[ +-]", "");
+                  if (digits.matches("\\d{3,}")) { confirm(new Person(who, who.replace(" ", ""))); return; }
+
+                  List<String> wanted = Match.keys(who);
+                  List<Person> found = new ArrayList<>();
+                  int best = 0;
+                  for (Person p : contacts()) {
+                      p.points = Match.score(wanted, Match.keys(p.name));
+                      if (p.points == 0) continue;
+                      found.add(p);
+                      best = Math.max(best, p.points);
+                  }
+                  List<Person> top = new ArrayList<>();
+                  for (Person p : found) if (p.points == best) top.add(p);
+
+                  if (top.isEmpty()) message("\"" + said + "\"\n\nयह नाम नहीं मिला\nName not found");
+                  else if (top.size() > 1) choose(top, "किसको कॉल करें?\nWho do you want to call?");
+                  else if (best == 3) call(top.get(0));          // exactly the same name
+                  else confirm(top.get(0));                      // not exact: ask first
+              }
+
+              private void call(Person p) {
+                  home();
+                  Uri uri = Uri.fromParts("tel", p.number, null);
+                  // without the permission the dialler opens and she presses the green button
+                  String action = allowed(Manifest.permission.CALL_PHONE) ? Intent.ACTION_CALL : Intent.ACTION_DIAL;
+                  Toast.makeText(this, "📞 " + p.name, Toast.LENGTH_LONG).show();
+                  open(new Intent(action, uri), null);
+              }
+
+              // ---------- YouTube and Google ----------
+
+              private void youtube(String query) {
+                  if (query.isEmpty()) { message("कौन सा गाना?\nWhich song?"); return; }
+                  home();
+                  open(new Intent(Intent.ACTION_VIEW,
+                          Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))),
+                          "com.google.android.youtube");
+              }
+
+              private void google(String query) {
+                  if (query.isEmpty()) { message("क्या खोजें?\nWhat should I search?"); return; }
+                  home();
+                  open(new Intent(Intent.ACTION_VIEW,
+                          Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))), null);
+              }
+
+              private void open(Intent intent, String app) {
+                  try {
+                      startActivity(new Intent(intent).setPackage(app));
+                  } catch (Exception first) {
+                      try {
+                          startActivity(intent);
+                      } catch (Exception e) {
+                          Toast.makeText(this, "नहीं खुला / Could not open", Toast.LENGTH_LONG).show();
+                      }
+                  }
               }
           }
           END
       - name: App icon
         run: |
-          mkdir -p app/src/main/res/drawable-nodpi
           base64 -d > app/src/main/res/drawable-nodpi/leo_art.webp <<'END'
           UklGRkwlAABXRUJQVlA4IEAlAADQogCdASogASABPmEqkUYkIiIhKRHMwIAMCUdnUSKcMv2WMVcoKWPxv3Me4vvX7H5sOyfNE6a/
           7f3Z/NH/r+sH9Xf+X3Cv1h/XP11f10+Bvmm/pH+Z/6n+x93f/j/tJ72P8X+J/+O+QT+5/8H0yvZ69Ar9g/Te/d74Yv6//wf/L/x/
@@ -1354,17 +658,13 @@ jobs:
           +qFG4tijw20L4A7cMfXOgiBTDz7Wb+E5T5hJAoi694h/cuU8qf+Yfkyi6PVLxbbuXC8fRw+Vk3K9IbOxofOfxI+rxVAUJvZpxKba
           H0h5Of3cCdZjeASv6ifFyHPXx4eFZHQy84xm2bygAA==
           END
-      - name: Get the offline wake word model
+      - name: Signing key
         run: |
-          curl -L --fail --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-          unzip -q model.zip
-          mkdir -p app/src/main/assets
-          mv vosk-model-small-en-us-0.15 app/src/main/assets/model-wake
-          date +%s > app/src/main/assets/model-wake/uuid
-          test -f jarvis.keystore || keytool -genkeypair -keystore jarvis.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Jarvis
+          test -f leo.keystore || keytool -genkeypair -keystore leo.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Leo
       - name: Build
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: Leo-apk
+          name: Leo-Lite-apk
           path: app/build/outputs/apk/debug/app-debug.apk
